@@ -12,9 +12,12 @@ def parse_use_statements(content: str) -> Dict[str, str]:
         uses[alias] = full
     return uses
 
-def inspect_listener_details(listener_cls: str, cwd: str) -> Dict[str, Any]:
+def inspect_listener_details(listener_cls: str, cwd: str, provider_file: str = "") -> Dict[str, Any]:
     """Inspect listener implementation to detect queue status, queue name, and dispatched jobs."""
-    clean_name = listener_cls.split("\\")[-1]
+    clean_cls = listener_cls.strip().lstrip("\\")
+    clean_name = clean_cls.split("\\")[-1]
+    ns_parts = [p.lower() for p in clean_cls.split("\\")[:-1] if p and p.lower() not in ("app", "bina", "modules")]
+
     search_dirs = [d for d in ["app", "vendor/bina", "Modules"] if os.path.isdir(os.path.join(cwd, d))]
     if not search_dirs:
         search_dirs = ["."]
@@ -24,7 +27,26 @@ def inspect_listener_details(listener_cls: str, cwd: str) -> Dict[str, Any]:
     except ImportError:
         from scanner import find_files
     files = find_files(cwd, search_dirs, include_globs=[f"{clean_name}.php"])
-    target_file = files[0] if files else ""
+
+    target_file = ""
+    if len(files) == 1:
+        target_file = files[0]
+    elif len(files) > 1:
+        prov_module = ""
+        if "vendor/bina/" in provider_file:
+            prov_parts = provider_file.split("/")
+            if len(prov_parts) >= 3:
+                prov_module = prov_parts[2].lower()
+
+        best_score = -1
+        for f in files:
+            f_low = f.lower().replace("\\", "/")
+            score = sum(10 for p in ns_parts if f"/{p}/" in f_low or f_low.startswith(f"{p}/"))
+            if prov_module and f"vendor/bina/{prov_module}/" in f_low:
+                score += 5
+            if score > best_score:
+                best_score = score
+                target_file = f
 
     queued = False
     queue_name = "sync"
@@ -91,9 +113,17 @@ def get_event_map(query: str, cwd: str) -> Dict[str, Any]:
 
                 listener_names = re.findall(r"([A-Za-z0-9_\\]+)::class", listeners_raw)
                 for l_name in listener_names:
-                    l_short = l_name.split("\\")[-1]
-                    l_full = uses.get(l_short, l_name)
-                    details = inspect_listener_details(l_short, cwd)
+                    l_clean = l_name.strip().lstrip("\\")
+                    l_short = l_clean.split("\\")[-1]
+                    if "\\" in l_clean:
+                        prefix = l_clean.split("\\")[0]
+                        if prefix in uses:
+                            l_full = uses[prefix] + "\\" + "\\".join(l_clean.split("\\")[1:])
+                        else:
+                            l_full = l_clean
+                    else:
+                        l_full = uses.get(l_short, l_clean)
+                    details = inspect_listener_details(l_full, cwd, provider_file=pf)
 
                     entry = {
                         "event": event_short,

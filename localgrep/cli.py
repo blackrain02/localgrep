@@ -392,9 +392,9 @@ def main():
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.9.1"}))
+            print(json.dumps({"version": "0.9.2"}))
         else:
-            print("LocalGrep v0.9.1")
+            print("LocalGrep v0.9.2")
         return
 
     if cmd == "stop":
@@ -1005,7 +1005,10 @@ def main():
             raw_output = sys.stdin.read()
             payload = {"action": "test_isolate", "output": raw_output, "cwd": cwd}
         elif len(args) > 1:
+            import shlex
             test_cmd = [a for a in args[1:] if a != "--json"]
+            if len(test_cmd) == 1 and (" " in test_cmd[0] or "\t" in test_cmd[0]):
+                test_cmd = shlex.split(test_cmd[0])
             payload = {"action": "test_isolate", "cmd": test_cmd, "cwd": cwd}
         else:
             print("Usage: lg test-isolate <test_command...> OR <command> | lg test-isolate [--json]")

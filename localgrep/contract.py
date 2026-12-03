@@ -186,6 +186,8 @@ def extract_vue_contract(content: str, full: bool = False) -> str:
     return "\n\n".join(out) if out else "// No public props/emits found in component."
 
 def extract_php_contract(content: str, full: bool = False) -> str:
+    is_model = bool(re.search(r"\bextends\s+(?:[A-Za-z0-9_\\]+\\)?(?:Model|Authenticatable|Pivot)\b", content))
+    include_model_meta = full or is_model
     try:
         from tree_sitter_languages import get_parser
         parser = get_parser("php")
@@ -216,7 +218,7 @@ def extract_php_contract(content: str, full: bool = False) -> str:
                 p_text = node.text.decode("utf-8", errors="ignore").strip()
                 if "public" in p_text and not p_text.startswith("private") and not p_text.startswith("protected"):
                     body_items.append(f"    {p_text}")
-                elif full and ("protected" in p_text or any(k in p_text for k in ("$casts", "$fillable", "$guarded", "$hidden", "$table", "$with"))):
+                elif include_model_meta and ("protected" in p_text or any(k in p_text for k in ("$casts", "$fillable", "$guarded", "$hidden", "$table", "$with"))):
                     body_items.append(f"    {p_text}")
             elif node.type == "method_declaration":
                 m_text = node.text.decode("utf-8", errors="ignore").strip()
@@ -224,6 +226,8 @@ def extract_php_contract(content: str, full: bool = False) -> str:
                 if "public function" in sig or (not sig.startswith("private") and not sig.startswith("protected") and "function" in sig):
                     body_items.append(f"    {sig};")
                 elif full and ("protected function" in sig or "protected static function" in sig):
+                    body_items.append(f"    {sig};")
+                elif is_model and re.search(r"protected\s+function\s+(?:casts|booted)\s*\(", sig):
                     body_items.append(f"    {sig};")
 
             for child in node.children:
@@ -235,7 +239,7 @@ def extract_php_contract(content: str, full: bool = False) -> str:
             out.append(ns)
         if type_header:
             out.append(f"{type_header} {{")
-            if full and traits:
+            if include_model_meta and traits:
                 out.extend(traits)
             out.extend(body_items)
             out.append("}")
@@ -254,13 +258,13 @@ def extract_php_contract(content: str, full: bool = False) -> str:
         out.append(f"namespace {ns.group(1).strip()};")
     if cls:
         out.append(f"{cls.group(1).strip()} {{")
-    if full and traits:
+    if include_model_meta and traits:
         for t in traits:
             out.append(f"    use {t.strip()};")
     for p in props:
         out.append(f"    {p.strip()}")
-    if full:
-        prot_props = re.findall(r"^\s*protected\s+(?:[\w\\?|]+\s+)?\$(?:casts|fillable|guarded|hidden|table)\b[^;]*;", content, re.MULTILINE)
+    if include_model_meta:
+        prot_props = re.findall(r"^\s*protected\s+(?:[\w\\?|]+\s+)?\$(?:casts|fillable|guarded|hidden|table|with)\b[^;]*;", content, re.MULTILINE)
         for pp in prot_props:
             out.append(f"    {pp.strip()}")
     for m in methods:

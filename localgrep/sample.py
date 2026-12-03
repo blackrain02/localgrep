@@ -9,6 +9,18 @@ SENSITIVE_FIELDS = {
     "secret", "api_key", "token", "access_token", "refresh_token", "card_token"
 }
 
+PII_FIELDS = {
+    "email", "mobile", "phone", "tel", "national_code", "card_number", "iban"
+}
+
+def _mask_pii(col: str, val_str: str) -> str:
+    if "@" in val_str:
+        local, dom = val_str.split("@", 1)
+        return f"{local[:1]}***@{dom}"
+    if len(val_str) > 4:
+        return f"{val_str[:2]}***{val_str[-2:]}"
+    return "[REDACTED_PII]"
+
 def parse_env_db(cwd: str) -> Dict[str, str]:
     env_file = os.path.join(cwd, ".env")
     db_config = {
@@ -151,12 +163,16 @@ def get_sample_record(target: str, cwd: str = ".") -> Dict[str, Any]:
     sample_id = row.get("id", None)
     for col, val in row.items():
         is_sensitive = col.lower() in SENSITIVE_FIELDS
+        is_pii = col.lower() in PII_FIELDS
         if is_sensitive:
             val_str = "[REDACTED]"
             val_type = "hidden"
         elif val is None:
             val_str = "null"
             val_type = "null"
+        elif is_pii:
+            val_str = f'"{_mask_pii(col, str(val))}"'
+            val_type = "string(pii)"
         elif isinstance(val, bool):
             val_str = str(val).lower()
             val_type = "boolean"

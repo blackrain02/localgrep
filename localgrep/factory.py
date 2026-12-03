@@ -60,11 +60,17 @@ def inspect_model_factory(model_name: str, cwd: str = ".") -> Dict[str, Any]:
     m_def = re.search(r'public\s+function\s+definition\s*\(\)\s*(?::\s*array)?\s*\{(.*?)\n\t*\}', content, re.DOTALL)
     if m_def:
         body = m_def.group(1)
+        # Strip PHP comments (// and /* */) outside string literals before extracting key => value
+        body_clean = re.sub(
+            r'(["\'])(?:\\.|(?!\1).)*\1|(//[^\n]*|/\*[\s\S]*?\*/)',
+            lambda m: m.group(0) if m.group(1) else "",
+            body,
+        )
         # Match array entries: 'key' => value or "key" => value
-        attr_matches = re.finditer(r"['\"]([a-zA-Z0-9_\-]+)['\"]\s*=>\s*([^,\n]+(?:,\s*(?!\s*['\"][a-zA-Z0-9_\-]+['\"]\s*=>)[^,\n]+)*)", body)
+        attr_matches = re.finditer(r"['\"]([a-zA-Z0-9_\-]+)['\"]\s*=>\s*([^,\n]+(?:,\s*(?!\s*['\"][a-zA-Z0-9_\-]+['\"]\s*=>)[^,\n]+)*)", body_clean)
         for am in attr_matches:
             k = am.group(1).strip()
-            v = am.group(2).strip().rstrip(",")
+            v = re.sub(r'\s*\];\s*$', '', am.group(2).strip()).strip().rstrip(",")
             definition_attributes[k] = v
 
     # 3. Extract custom state modifier methods
