@@ -434,23 +434,26 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
                     score += 40.0
                 elif q_lower == name_lower:
                     score += 38.0
-                elif q_lower in uri_lower:
+                elif len(q_lower) >= 3 and q_lower in uri_lower:
                     score += 20.0
-                elif q_lower in name_lower:
+                elif len(q_lower) >= 3 and q_lower in name_lower:
                     score += 18.0
-                elif q_lower in ctrl_lower:
+                elif len(q_lower) >= 3 and q_lower in ctrl_lower:
                     score += 14.0
-                elif q_lower in action_lower:
+                elif len(q_lower) >= 3 and q_lower in action_lower:
                     score += 10.0
 
                 q_words = re.findall(r"[a-zA-Z0-9]+", q_clean.lower())
-                for w in q_words:
-                    if w in uri_lower:
-                        score += 5.0
-                    if w in name_lower:
-                        score += 4.0
-                    if w in ctrl_lower:
-                        score += 2.0
+                if len(q_words) > 1 or len(q_lower) >= 3:
+                    for w in q_words:
+                        if len(w) < 3:
+                            continue
+                        if w in uri_lower:
+                            score += 5.0
+                        if w in name_lower:
+                            score += 4.0
+                        if w in ctrl_lower:
+                            score += 2.0
 
             if score > 0.0:
                 candidates.append((score, parsed, use_map))
@@ -461,30 +464,30 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
     candidates.sort(key=lambda x: x[0], reverse=True)
     seen = set()
     unique_results = []
+    all_unique_count = 0
 
     for score, r, u_map in candidates:
         key = (r["method"], r["uri"], r["name"], r["controller"], r["action"])
         if key not in seen:
             seen.add(key)
-            ctrl_info = resolve_controller_action(
-                r["controller"],
-                r["action"],
-                cwd,
-                route_file=r["route_file"],
-                use_map=u_map
-            )
-            r["target_file"] = ctrl_info.get("target_file", "")
-            r["target_line"] = ctrl_info.get("target_line", 1)
-            if ctrl_info.get("inertia_file"):
-                r["inertia_file"] = ctrl_info["inertia_file"]
-                r["inertia_component"] = ctrl_info.get("inertia_component")
-            if ctrl_info.get("blade_view"):
-                r["blade_view"] = ctrl_info["blade_view"]
-            r["score"] = round(score, 1)
-            unique_results.append(r)
-
-        if len(unique_results) >= top_k:
-            break
+            all_unique_count += 1
+            if len(unique_results) < top_k:
+                ctrl_info = resolve_controller_action(
+                    r["controller"],
+                    r["action"],
+                    cwd,
+                    route_file=r["route_file"],
+                    use_map=u_map
+                )
+                r["target_file"] = ctrl_info.get("target_file", "")
+                r["target_line"] = ctrl_info.get("target_line", 1)
+                if ctrl_info.get("inertia_file"):
+                    r["inertia_file"] = ctrl_info["inertia_file"]
+                    r["inertia_component"] = ctrl_info.get("inertia_component")
+                if ctrl_info.get("blade_view"):
+                    r["blade_view"] = ctrl_info["blade_view"]
+                r["score"] = round(score, 1)
+                unique_results.append(r)
 
     # Discover direct Inertia pages matching query
     pages_dir = os.path.join(cwd, "resources", "js", "Pages")
@@ -522,4 +525,10 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
         except Exception:
             pass
 
-    return {"status": "ok", "query": query, "results": unique_results}
+    return {
+        "status": "ok",
+        "query": query,
+        "total_matches": max(all_unique_count, len(unique_results)),
+        "truncated": all_unique_count > len(unique_results),
+        "results": unique_results,
+    }

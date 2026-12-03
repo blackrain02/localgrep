@@ -178,7 +178,7 @@ def apply_patch(
         }
 
     try:
-        with open(abs_path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(abs_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
             file_text = f.read()
     except Exception as e:
         return {
@@ -187,7 +187,8 @@ def apply_patch(
             "file": rel_path
         }
 
-    # Normalize line endings
+    # Preserve original CRLF vs LF line endings
+    has_crlf = "\r\n" in file_text
     norm_file = file_text.replace("\r\n", "\n")
     norm_search = search_block.replace("\r\n", "\n")
     norm_replace = replace_block.replace("\r\n", "\n")
@@ -313,9 +314,10 @@ def apply_patch(
     # Apply to disk atomically if not dry_run
     if not dry_run:
         tmp_path = abs_path + ".lg_tmp"
+        final_content = new_content.replace("\n", "\r\n") if has_crlf else new_content
         try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                f.write(new_content)
+            with open(tmp_path, "w", encoding="utf-8", newline="") as f:
+                f.write(final_content)
             os.replace(tmp_path, abs_path)
         except Exception as e:
             if os.path.exists(tmp_path):

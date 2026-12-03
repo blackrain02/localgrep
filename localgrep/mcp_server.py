@@ -59,8 +59,9 @@ def localgrep_search(
         return resp.get("message", f"NO_MATCH: '{query}'")
 
     results = resp.get("results", [])
+    q_preview = query if len(query) <= 120 else query[:117] + "..."
     if not results:
-        return f"NO_MATCH: '{query}'"
+        return f"NO_MATCH: '{q_preview}'"
 
     if files_only:
         return "\n".join(item.get("filepath", "") for item in results)
@@ -450,7 +451,7 @@ def localgrep_verify_patch(file_path: str, target_content: str, path: str = ".")
     return resp.get("card", "")
 
 @app.tool()
-def localgrep_patch(file_path: str, search: str, replace: str, dry_run: bool = False, force: bool = False, path: str = ".") -> str:
+def localgrep_patch(file_path: str, search: str, replace: str, dry_run: bool = True, force: bool = False, path: str = ".") -> str:
     """
     Atomic Fuzzy File Patcher: Replaces search block with replace block in file.
     Features:

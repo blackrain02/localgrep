@@ -408,8 +408,25 @@ def extract_file_slice(filepath: str, symbol: str, cwd: str = ".") -> Dict[str, 
         current_line += 1
 
     skeleton_text = "\n".join(output_lines)
+    # Collapse huge stub lists on massive files (e.g. >500 lines) to avoid daemon payload bloat
+    if len(output_lines) > 500:
+        target_idx = next((i for i, l in enumerate(output_lines) if ">>> TARGET METHOD:" in l), None)
+        end_idx = next((i for i, l in enumerate(output_lines) if "<<< END TARGET METHOD" in l), None)
+        if target_idx is not None and end_idx is not None:
+            head_part = output_lines[:min(15, target_idx)]
+            tail_part = output_lines[max(0, end_idx + 1):][-5:]
+            compact_lines = (
+                head_part
+                + ([f"  /* ... {target_idx - len(head_part)} lines/methods pruned ... */"] if target_idx > len(head_part) else [])
+                + output_lines[target_idx:end_idx + 1]
+                + ([f"  /* ... {len(output_lines) - end_idx - 1 - len(tail_part)} lines/methods pruned ... */"] if len(output_lines) - end_idx - 1 > len(tail_part) else [])
+                + tail_part
+            )
+            output_lines = compact_lines
+            skeleton_text = "\n".join(output_lines)
+
     sliced_line_count = len(output_lines)
-    saving_pct = round((1.0 - (sliced_line_count / max(1, total_lines))) * 100, 1)
+    saving_pct = max(0.0, round((1.0 - (sliced_line_count / max(1, total_lines))) * 100, 1))
 
     return {
         "status": "ok",

@@ -11,6 +11,10 @@ def resolve_target_file(target: str, cwd: str) -> str:
     if os.path.isfile(rel_path):
         return rel_path
 
+    # Explicit path with directory separators must not silently fall back to another file
+    if "/" in target or "\\" in target:
+        return ""
+
     # 2. Heuristic resolution by filename
     base_name = os.path.splitext(os.path.basename(target))[0].lower()
     target_exts = (".vue", ".php", ".ts", ".js", ".py")
@@ -69,6 +73,25 @@ def extract_balanced(text: str, start_pos: int) -> str:
             elif char in ")}]":
                 if stack and pairs.get(stack[-1]) == char:
                     stack.pop()
+        idx += 1
+
+    # Handle TypeScript generic call like defineProps<{ ... }>()
+    while idx < len(text) and text[idx] in "> \t\r\n":
+        if text[idx] == ">":
+            idx += 1
+            while idx < len(text) and text[idx] in " \t\r\n":
+                idx += 1
+            if idx < len(text) and text[idx] == "(":
+                p_stack = ["("]
+                idx += 1
+                while idx < len(text) and p_stack:
+                    ch = text[idx]
+                    if ch == "(":
+                        p_stack.append("(")
+                    elif ch == ")":
+                        p_stack.pop()
+                    idx += 1
+            break
         idx += 1
 
     # Include any trailing semicolon or whitespace

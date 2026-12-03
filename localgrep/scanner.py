@@ -86,12 +86,12 @@ def py_find_files(
 
         for root, dirs, files in os.walk(target):
             rel_root = os.path.relpath(root, cwd)
-            dirs[:] = [
+            dirs[:] = sorted([
                 d for d in dirs
                 if d not in DEFAULT_SKIP_DIRS
                 and not _should_skip_relpath(os.path.join(rel_root, d, "x") if rel_root != "." else os.path.join(d, "x"), excludes)
-            ]
-            for fn in files:
+            ])
+            for fn in sorted(files):
                 full = os.path.join(root, fn)
                 rel = os.path.relpath(full, cwd)
                 if _should_skip_relpath(rel, excludes):
@@ -117,7 +117,7 @@ def find_files(
 
     if has_rg():
         try:
-            cmd = ["rg", "--files"]
+            cmd = ["rg", "--files", "--sort", "path"]
             for ig in includes:
                 cmd += ["-g", ig]
             for eg in excludes:
@@ -213,7 +213,7 @@ def search_lines(
 
     if has_rg():
         try:
-            cmd = ["rg"]
+            cmd = ["rg", "--sort", "path"]
             if files_only:
                 cmd.append("-l")
             else:

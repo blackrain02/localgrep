@@ -98,7 +98,7 @@ def lint_php(filepath: str, lines: List[str]) -> List[Dict[str, Any]]:
 
     return issues
 
-def lint_vue(filepath: str, lines: List[str]) -> List[Dict[str, Any]]:
+def lint_vue(filepath: str, lines: List[str], cwd: str = ".") -> List[Dict[str, Any]]:
     issues = []
     full_text = "".join(lines)
 
@@ -160,6 +160,27 @@ def lint_vue(filepath: str, lines: List[str]) -> List[Dict[str, Any]]:
                     "severity": "error"
                 })
 
+    # 3. Verify local/relative/alias imports in <script>
+    script_m = re.search(r'<script(\s+[^>]*)?>(.*?)</script>', full_text, re.DOTALL | re.IGNORECASE)
+    if script_m:
+        script_body = script_m.group(2)
+        s_start_line = full_text[:script_m.start(2)].count('\n') + 1
+        file_dir = os.path.dirname(os.path.abspath(filepath))
+        for im in re.finditer(r"""(?:import|from)\s+['"]((?:\.\.?/|@/)[^'"]+)['"]""", script_body):
+            imp_path = im.group(1)
+            line_no = s_start_line + script_body[:im.start()].count('\n')
+            if imp_path.startswith("@/"):
+                base_cand = os.path.join(cwd, "resources", "js", imp_path[2:])
+            else:
+                base_cand = os.path.normpath(os.path.join(file_dir, imp_path))
+            candidates = [base_cand] + [base_cand + ext for ext in (".vue", ".ts", ".js", ".tsx", ".jsx", "/index.ts", "/index.js")]
+            if not any(os.path.isfile(c) for c in candidates):
+                issues.append({
+                    "line": line_no,
+                    "message": f"Unresolved import path '{imp_path}' (target file not found).",
+                    "severity": "error"
+                })
+
     return issues
 
 def lint_python(filepath: str, lines: List[str]) -> List[Dict[str, Any]]:
@@ -206,7 +227,7 @@ def lint_fast_file(filepath: str, cwd: str = ".") -> Dict[str, Any]:
     if ext == ".php":
         issues = lint_php(full_path, lines)
     elif ext == ".vue":
-        issues = lint_vue(full_path, lines)
+        issues = lint_vue(full_path, lines, cwd=cwd)
     elif ext == ".py":
         issues = lint_python(full_path, lines)
 

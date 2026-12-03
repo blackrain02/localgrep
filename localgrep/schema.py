@@ -45,8 +45,8 @@ def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
         from localgrep.scanner import find_files
     except ImportError:
         from scanner import find_files
-    found = find_files(cwd, search_dirs, include_globs=[f"*create_{table_name}_table.php", f"*{table_name}*.php"])
-    migration_files = [f for f in found if "/migrations/" in f]
+    found = find_files(cwd, search_dirs, include_globs=["*.php"])
+    migration_files = sorted([f for f in found if "/migrations/" in f or f.startswith("database/migrations/")])
     if not migration_files:
         return []
     columns = []
@@ -62,46 +62,50 @@ def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
             with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
 
+            # Restrict to up() method when down() exists so down() dropColumn isn't mixed in
+            up_content = content.split("function down(")[0] if "function down(" in content else content
             pat = rf"Schema::(?:create|table)\s*\(\s*['\"]{table_name}['\"]\s*,\s*function\s*\([^\)]*\)\s*\{{(?P<body>.*?)\}}\s*\);"
-            match = re.search(pat, content, re.DOTALL)
-            if not match:
-                continue
+            for match in re.finditer(pat, up_content, re.DOTALL):
+                body = match.group("body")
+                col_matches = re.findall(r"\$table->([a-zA-Z0-9_]+)\s*\((.*?)\)(.*?);", body)
+                for col_type, col_args, modifiers in col_matches:
+                    if col_type.startswith("drop") or col_type in ("index", "unique", "primary", "foreign", "renameColumn"):
+                        continue
 
-            body = match.group("body")
-            col_matches = re.findall(r"\$table->([a-zA-Z0-9_]+)\s*\((.*?)\)(.*?);", body)
-            for col_type, col_args, modifiers in col_matches:
-                if col_type.startswith("drop") or col_type in ("index", "unique", "primary", "foreign"):
-                    continue
+                    if col_type == "timestamps":
+                        for ts_col in ("created_at", "updated_at"):
+                            if ts_col not in seen:
+                                seen.add(ts_col)
+                                columns.append({"name": ts_col, "type": "timestamp", "nullable": True})
+                        continue
+                    if col_type == "softDeletes":
+                        if "deleted_at" not in seen:
+                            seen.add("deleted_at")
+                            columns.append({"name": "deleted_at", "type": "timestamp", "nullable": True})
+                        continue
+                    if col_type == "rememberToken":
+                        if "remember_token" not in seen:
+                            seen.add("remember_token")
+                            columns.append({"name": "remember_token", "type": "string", "nullable": True})
+                        continue
+                    if col_type in ("id", "bigIncrements"):
+                        if "id" not in seen:
+                            seen.add("id")
+                            columns.append({"name": "id", "type": "id (PK)", "nullable": False})
+                        continue
 
-                if col_type == "timestamps":
-                    for ts_col in ("created_at", "updated_at"):
-                        if ts_col not in seen:
-                            seen.add(ts_col)
-                            columns.append({"name": ts_col, "type": "timestamp", "nullable": True})
-                    continue
-                if col_type == "softDeletes":
-                    if "deleted_at" not in seen:
-                        seen.add("deleted_at")
-                        columns.append({"name": "deleted_at", "type": "timestamp", "nullable": True})
-                    continue
-                if col_type in ("id", "bigIncrements"):
-                    if "id" not in seen:
-                        seen.add("id")
-                        columns.append({"name": "id", "type": "id (PK)", "nullable": False})
-                    continue
-
-                name_m = re.search(r"['\"]([a-zA-Z0-9_]+)['\"]", col_args)
-                if not name_m:
-                    continue
-                col_name = name_m.group(1)
-                if col_name not in seen:
-                    seen.add(col_name)
-                    columns.append({
-                        "name": col_name,
-                        "type": col_type,
-                        "nullable": "nullable" in modifiers,
-                        "indexed": "index" in modifiers or "unique" in modifiers
-                    })
+                    name_m = re.search(r"['\"]([a-zA-Z0-9_]+)['\"]", col_args)
+                    if not name_m:
+                        continue
+                    col_name = name_m.group(1)
+                    if col_name not in seen:
+                        seen.add(col_name)
+                        columns.append({
+                            "name": col_name,
+                            "type": col_type,
+                            "nullable": "nullable" in modifiers,
+                            "indexed": "index" in modifiers or "unique" in modifiers
+                        })
         except Exception:
             continue
 
@@ -139,16 +143,22 @@ def get_model_schema(model_target: str, cwd: str) -> Dict[str, Any]:
             casts[k] = v
 
     rel_types = ["hasMany", "belongsTo", "hasOne", "belongsToMany", "morphTo", "morphMany", "morphOne", "hasManyThrough"]
-    pattern = rf"public\s+function\s+([a-zA-Z0-9_]+)\s*\([^\)]*\)\s*(?::\s*[A-Za-z0-9_\\]+\s*)?\{{[^{{}}]*?\$this->({'|'.join(rel_types)})\s*\(\s*([A-Za-z0-9_\\]+)::class"
-    raw_relations = re.findall(pattern, content, re.DOTALL)
+    rel_rx = re.compile(rf"return\s+\$this->({'|'.join(rel_types)})\s*\(\s*([A-Za-z0-9_\\]+)::class", re.DOTALL)
+    fn_starts = list(re.finditer(r"public\s+function\s+([a-zA-Z0-9_]+)\s*\([^\)]*\)\s*(?::\s*[A-Za-z0-9_\\?|]+\s*)?\{", content))
     relations = []
-    for r_name, r_type, r_target in raw_relations:
-        target_clean = r_target.split("\\")[-1]
-        relations.append({
-            "name": r_name,
-            "type": r_type,
-            "target": target_clean
-        })
+    for idx_fn, fm in enumerate(fn_starts):
+        r_name = fm.group(1)
+        start_pos = fm.end()
+        end_pos = fn_starts[idx_fn + 1].start() if idx_fn + 1 < len(fn_starts) else len(content)
+        fn_body = content[start_pos:end_pos]
+        rm = rel_rx.search(fn_body)
+        if rm:
+            r_type, r_target = rm.group(1), rm.group(2)
+            relations.append({
+                "name": r_name,
+                "type": r_type,
+                "target": r_target.split("\\")[-1]
+            })
 
     columns = parse_migration_columns(table_name, cwd)
 

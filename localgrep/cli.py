@@ -392,9 +392,9 @@ def main():
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.9.2"}))
+            print(json.dumps({"version": "0.9.3"}))
         else:
-            print("LocalGrep v0.9.2")
+            print("LocalGrep v0.9.3")
         return
 
     if cmd == "stop":
@@ -1199,6 +1199,7 @@ def main():
     if is_json:
         print(json.dumps(resp or {"status": "error", "message": "Daemon error"}, indent=2))
         return
+    q_preview = query if len(query) <= 120 else query[:117] + "..."
     if resp and resp.get("status") == "error":
         print(f"Error: {resp.get('message')}")
         sys.exit(1)
@@ -1208,21 +1209,21 @@ def main():
         results = resp.get("results", [])
         if files_only:
             if not results:
-                print(f"No files matched: '{query}'")
+                print(f"No files matched: '{q_preview}'")
             else:
                 for r in results:
                     print(r.get("filepath", ""))
         elif is_compact:
             if not results:
-                print(f"NO_MATCH: {query}")
+                print(f"NO_MATCH: {q_preview}")
             else:
                 for r in results:
                     snip = r.get("snippet", "").replace("\n", " ").strip()
                     print(f"{r.get('filepath')}:{r.get('lineno')} | {snip}")
         else:
-            print_search_results(query, results)
+            print_search_results(q_preview, results)
     else:
-        print(f"No code snippets matched keywords from: '{query}'")
+        print(f"No code snippets matched keywords from: '{q_preview}'")
 
 if __name__ == "__main__":
     main()

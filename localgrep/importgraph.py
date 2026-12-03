@@ -88,13 +88,18 @@ def analyze_import_graph(target_file: str, cwd: str = ".") -> Dict[str, Any]:
     try:
         hits = search_lines(
             query_pattern, cwd, ["."],
-            exclude_globs=["*.min.js", "dist/**", "public/**", "storage/**", "node_modules/**", "resources/js/ziggy*.js"],
-            files_only=True, max_results=500
+            exclude_globs=[
+                "*.min.js", "*.md", "*.txt", "*.json",
+                "**/lang/**", "**/locales/**", "lang/**", "locales/**",
+                "dist/**", "public/**", "storage/**", "node_modules/**", "resources/js/ziggy*.js"
+            ],
+            files_only=True, max_results=2000
         )
         for h in hits:
             c_rel = os.path.relpath(os.path.join(cwd, h["filepath"]), cwd).replace("\\", "/")
             if c_rel != rel_path:
                 consumers.append(c_rel)
+        consumers.sort()
     except Exception:
         pass
 

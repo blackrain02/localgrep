@@ -59,10 +59,20 @@ def get_project_topology(cwd: str) -> Dict[str, Any]:
                     ver = all_req[pkg].strip("^~")
                     topo["ecosystem"].append(f"{label} v{ver}")
 
-            # Modules discovery (bina/ packages or vendor/bina or Modules/)
-            bina_mods = [k.replace("bina/", "") for k in req.keys() if k.startswith("bina/")]
+            # Modules discovery: prioritize modules_statuses.json (Nwidart authoritative active list)
+            bina_mods = []
+            mod_status_file = os.path.join(root, "modules_statuses.json")
+            if os.path.isfile(mod_status_file):
+                try:
+                    with open(mod_status_file, "r", encoding="utf-8") as msf:
+                        ms_data = json.load(msf)
+                    if isinstance(ms_data, dict):
+                        bina_mods = [k for k, v in ms_data.items() if v is True]
+                except Exception:
+                    pass
             if not bina_mods:
-                # Check vendor/bina directory
+                bina_mods = [k.replace("bina/", "") for k in req.keys() if k.startswith("bina/")]
+            if not bina_mods:
                 bina_dir = os.path.join(root, "vendor", "bina")
                 if os.path.isdir(bina_dir):
                     bina_mods = [d for d in os.listdir(bina_dir) if os.path.isdir(os.path.join(bina_dir, d))]

@@ -18,8 +18,20 @@ TEMP_MARKERS = [
 SECRET_PATTERNS = [
     (re.compile(r'\b(AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}\b'), "AWS Access Key ID", "critical"),
     (re.compile(r'(?i)(aws_secret_access_key|aws_access_key_id|aws_session_token)\s*[:=]\s*[\'"][a-zA-Z0-9/+=]{16,}[\'"]'), "AWS Secret/Session credential", "critical"),
-    (re.compile(r'(?i)(api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key)\s*[:=]\s*[\'"][a-zA-Z0-9_\-\.]{16,}[\'"]'), "Potential hardcoded API/Secret key", "critical"),
-    (re.compile(r'-----BEGIN\s+(?:RSA\s+|EC\s+)?PRIVATE\s+KEY-----'), "Private encryption key in diff", "critical"),
+    (re.compile(r'(?i)(aws[_-]?secret[_-]?(?:access[_-]?)?key)\s*[:=]\s*[\'"][a-zA-Z0-9/+=]{20,}[\'"]'), "AWS Secret Access Key", "critical"),
+    (re.compile(r'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b'), "GitHub Token", "critical"),
+    (re.compile(r'\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b'), "Stripe Live Key", "critical"),
+    (re.compile(r'\bxox[baprs]-[0-9A-Za-z-]{10,}\b'), "Slack Token", "critical"),
+    (re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b'), "JWT Token", "critical"),
+    (re.compile(r'(?i)\b(?:postgres|postgresql|mysql|mariadb|mongodb|redis)://[^:\s/\'"]+:[^@\s\'"]+@[^\s\'"]+'), "Database URL with embedded password", "critical"),
+    (re.compile(r'\bAIza[0-9A-Za-z_-]{35,}\b'), "Google API Key", "critical"),
+    (re.compile(r'\bsk-proj-[A-Za-z0-9_-]{20,}\b'), "OpenAI Project API Key", "critical"),
+    (re.compile(r'\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b'), "SendGrid API Key", "critical"),
+    (re.compile(r'\bSK[0-9a-fA-F]{32}\b'), "Twilio API Key", "critical"),
+    (re.compile(r'\bnpm_[A-Za-z0-9]{30,}\b'), "npm Access Token", "critical"),
+    (re.compile(r'(?i)(?:api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key)\s*[:=]\s*[\'"]?[a-zA-Z0-9_\-\.]{16,}[\'"]?'), "Potential hardcoded API/Secret key", "critical"),
+    (re.compile(r'(?i)\b(?:password|passwd|db_pass|app_secret)\b\s*[:=]\s*[\'"][^\'"\s]{6,}[\'"]'), "Hardcoded password literal", "critical"),
+    (re.compile(r'-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----'), "Private encryption key in diff", "critical"),
     (re.compile(r'(?i)bearer\s+[a-zA-Z0-9_\-\.]{24,}'), "Bearer authorization token", "critical"),
 ]
 

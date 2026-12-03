@@ -52,7 +52,7 @@ def find_callers(
         hits = search_lines(
             clean_sym, cwd, search_dirs,
             exclude_globs=["**/*.md", "**/node_modules/**", "**/storage/**", "**/vendor/laravel/**"],
-            fixed_string=True, max_results=500
+            fixed_string=True, max_results=5000
         )
         raw_output = "\n".join(f"{h['filepath']}:{h['lineno']}:{h['line_text']}" for h in hits)
     except Exception as e:
@@ -132,6 +132,7 @@ def find_callers(
                 rf"instanceof\s+{re.escape(clean_sym)}\b",
                 rf"implements\s+[^\n]*\b{re.escape(clean_sym)}\b",
                 rf"extends\s+[^\n]*\b{re.escape(clean_sym)}\b",
+                rf"\buse\s+[^;\n]*\\{re.escape(clean_sym)}\b",
             ]
             if not any(re.search(pat, stripped) for pat in class_patterns):
                 continue
@@ -149,8 +150,10 @@ def find_callers(
     for m in matches:
         grouped.setdefault(m["file"], []).append(m)
 
+    truncated = len(grouped) > top_k
+    trunc_note = f" [showing {top_k} of {len(grouped)} files]" if truncated else ""
     card_lines = [
-        f"=== Callers for: '{clean_sym}' ({len(matches)} invocations across {len(grouped)} files) ==="
+        f"=== Callers for: '{clean_sym}' ({len(matches)} invocations across {len(grouped)} files{trunc_note}) ==="
     ]
     for file, items in list(grouped.items())[:top_k]:
         card_lines.append(f"\n{file}:")
@@ -158,12 +161,15 @@ def find_callers(
             ctx_str = f" (in {it['context']})" if it.get("context") else ""
             card_lines.append(f"  Line {it['line']}{ctx_str}:")
             card_lines.append(f"    {it['snippet']}")
+    if truncated:
+        card_lines.append(f"\n... and {len(grouped) - top_k} more files.")
 
     return {
         "status": "ok",
         "symbol": clean_sym,
         "total": len(matches),
         "files_count": len(grouped),
+        "truncated": truncated,
         "results": matches,
         "card": "\n".join(card_lines)
     }

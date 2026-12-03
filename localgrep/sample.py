@@ -10,7 +10,8 @@ SENSITIVE_FIELDS = {
 }
 
 PII_FIELDS = {
-    "email", "mobile", "phone", "tel", "national_code", "card_number", "iban"
+    "email", "mobile", "phone", "tel", "national_code", "card_number", "iban",
+    "name", "first_name", "last_name", "en_name", "full_name", "username"
 }
 
 def _mask_pii(col: str, val_str: str) -> str:

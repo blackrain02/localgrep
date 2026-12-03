@@ -87,11 +87,40 @@ def get_event_map(query: str, cwd: str) -> Dict[str, Any]:
     except ImportError:
         from scanner import find_files
     provider_files = [
-        f for f in find_files(cwd, search_dirs, include_globs=["*EventServiceProvider.php"])
+        f for f in find_files(cwd, search_dirs, include_globs=["*ServiceProvider.php"])
         if "vendor/laravel/framework" not in f
     ]
 
     events_map: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _resolve_fqcn(raw_cls: str, uses_map: Dict[str, str]) -> str:
+        c = raw_cls.strip().lstrip("\\")
+        if "\\" in c:
+            prefix = c.split("\\")[0]
+            if prefix in uses_map:
+                return uses_map[prefix] + "\\" + "\\".join(c.split("\\")[1:])
+            return c
+        return uses_map.get(c, c)
+
+    def _add_binding(evt_short: str, evt_full: str, l_raw: str, uses_map: Dict[str, str], pf_path: str):
+        l_clean = l_raw.strip().lstrip("\\")
+        l_short = l_clean.split("\\")[-1]
+        l_full = _resolve_fqcn(l_clean, uses_map)
+        details = inspect_listener_details(l_full, cwd, provider_file=pf_path)
+        entry = {
+            "event": evt_short,
+            "event_class": evt_full,
+            "listener": l_short,
+            "listener_class": l_full,
+            "listener_file": details["file"],
+            "queued": details["queued"],
+            "queue": details["queue"],
+            "dispatches_jobs": details["dispatches_jobs"],
+            "provider_file": pf_path,
+        }
+        existing = events_map.setdefault(evt_short, [])
+        if not any(e["listener_class"] == entry["listener_class"] and e["listener_file"] == entry["listener_file"] for e in existing):
+            existing.append(entry)
 
     for pf in provider_files:
         full_path = os.path.join(cwd, pf)
@@ -99,44 +128,50 @@ def get_event_map(query: str, cwd: str) -> Dict[str, Any]:
             with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
             uses = parse_use_statements(content)
+
+            # 1. protected $listen = [ Event::class => [ Listener::class ] ];
             listen_m = re.search(r"protected\s+\$listen\s*=\s*\[(.*?)\];", content, re.DOTALL)
-            if not listen_m:
-                continue
-            block = listen_m.group(1)
+            if listen_m:
+                block = listen_m.group(1)
+                for em in re.finditer(r"([A-Za-z0-9_\\]+)::class\s*=>\s*\[(.*?)\]", block, re.DOTALL):
+                    event_raw = em.group(1)
+                    event_short = event_raw.split("\\")[-1]
+                    event_full = _resolve_fqcn(event_raw, uses)
+                    for l_name in re.findall(r"([A-Za-z0-9_\\]+)::class", em.group(2)):
+                        _add_binding(event_short, event_full, l_name, uses, pf)
 
-            for em in re.finditer(r"([A-Za-z0-9_\\]+)::class\s*=>\s*\[(.*?)\]", block, re.DOTALL):
-                event_raw = em.group(1)
-                listeners_raw = em.group(2)
-
+            # 2. Event::listen(Event::class, Listener::class)
+            for em in re.finditer(r"Event::listen\s*\(\s*([A-Za-z0-9_\\]+)::class\s*,\s*([A-Za-z0-9_\\]+)::class\s*\)", content):
+                event_raw, l_name = em.group(1), em.group(2)
                 event_short = event_raw.split("\\")[-1]
-                event_full = uses.get(event_short, event_raw)
+                event_full = _resolve_fqcn(event_raw, uses)
+                _add_binding(event_short, event_full, l_name, uses, pf)
 
-                listener_names = re.findall(r"([A-Za-z0-9_\\]+)::class", listeners_raw)
-                for l_name in listener_names:
-                    l_clean = l_name.strip().lstrip("\\")
-                    l_short = l_clean.split("\\")[-1]
-                    if "\\" in l_clean:
-                        prefix = l_clean.split("\\")[0]
-                        if prefix in uses:
-                            l_full = uses[prefix] + "\\" + "\\".join(l_clean.split("\\")[1:])
-                        else:
-                            l_full = l_clean
-                    else:
-                        l_full = uses.get(l_short, l_clean)
-                    details = inspect_listener_details(l_full, cwd, provider_file=pf)
+            # 3. Model::observe(Observer::class) or Model::observe([Obs1::class, ...])
+            for om in re.finditer(r"([A-Za-z0-9_\\]+)::observe\s*\(\s*(?:\[(.*?)\]|([A-Za-z0-9_\\]+)::class)\s*\)", content, re.DOTALL):
+                model_raw = om.group(1)
+                model_short = model_raw.split("\\")[-1]
+                model_full = _resolve_fqcn(model_raw, uses)
+                obs_list = re.findall(r"([A-Za-z0-9_\\]+)::class", om.group(2)) if om.group(2) else [om.group(3)]
+                for obs_raw in obs_list:
+                    _add_binding(f"eloquent.observer: {model_short}", model_full, obs_raw, uses, pf)
+        except Exception:
+            continue
 
-                    entry = {
-                        "event": event_short,
-                        "event_class": event_full,
-                        "listener": l_short,
-                        "listener_class": l_full,
-                        "listener_file": details["file"],
-                        "queued": details["queued"],
-                        "queue": details["queue"],
-                        "dispatches_jobs": details["dispatches_jobs"],
-                        "provider_file": pf
-                    }
-                    events_map.setdefault(event_short, []).append(entry)
+    # 4. #[ObservedBy(...)] attributes on Models
+    for mf in find_files(cwd, search_dirs, include_globs=["*.php"]):
+        if "/Models/" not in mf and not mf.startswith("app/Models/"):
+            continue
+        try:
+            with open(os.path.join(cwd, mf), "r", encoding="utf-8", errors="ignore") as f:
+                m_content = f.read()
+            if "ObservedBy" not in m_content:
+                continue
+            m_uses = parse_use_statements(m_content)
+            model_short = os.path.basename(mf).replace(".php", "")
+            for am in re.finditer(r"#\[\s*ObservedBy\s*\(\s*\[?(.*?)\]?\s*\)\s*\]", m_content, re.DOTALL):
+                for obs_raw in re.findall(r"([A-Za-z0-9_\\]+)::class", am.group(1)):
+                    _add_binding(f"eloquent.observer: {model_short}", model_short, obs_raw, m_uses, mf)
         except Exception:
             continue
 
@@ -159,7 +194,7 @@ def get_event_map(query: str, cwd: str) -> Dict[str, Any]:
 
     total_listeners = sum(len(l) for l in filtered_map.values())
     card_lines = [
-        f"=== Laravel Event Map ({len(filtered_map)} Events, {total_listeners} Listeners) ==="
+        f"=== Laravel Event & Observer Map ({len(filtered_map)} Events, {total_listeners} Listeners; static bindings, excludes runtime closures) ==="
     ]
     for evt, listeners in filtered_map.items():
         evt_class = listeners[0]["event_class"] if listeners else evt

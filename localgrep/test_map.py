@@ -189,13 +189,14 @@ def map_test_for_file(filepath: str, cwd: str = ".") -> Dict[str, Any]:
                 "reasons": reasons
             })
 
-    ranked_tests.sort(key=lambda t: t["score"], reverse=True)
+    ranked_tests.sort(key=lambda t: (-t["score"], t["test_file"]))
 
     return {
         "status": "ok",
         "filepath": rel_path,
         "base_name": base_name,
-        "matched_tests": ranked_tests[:5]
+        "total_matched": len(ranked_tests),
+        "matched_tests": ranked_tests[:10]
     }
 
 def run_mapped_test(test_file: str, cwd: str = ".") -> Dict[str, Any]:
