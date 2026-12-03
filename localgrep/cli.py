@@ -302,7 +302,8 @@ def print_skill_results(query, results):
 
 def main():
     is_json = "--json" in sys.argv
-    args = [a for a in sys.argv[1:] if a != "--json"]
+    is_compact = "--compact" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--json", "--compact")]
 
     if not args or args[0] in ("-h", "--help"):
         print("LocalGrep (lg): Fast index-free local semantic search & context pruner for AI coding agents.\n")
@@ -391,9 +392,9 @@ def main():
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.8.2"}))
+            print(json.dumps({"version": "0.9.0"}))
         else:
-            print("LocalGrep v0.8.2")
+            print("LocalGrep v0.9.0")
         return
 
     if cmd == "stop":
@@ -1129,13 +1130,44 @@ def main():
             print(f"Filter error: {resp.get('message') if resp else 'Daemon error'}")
         return
 
-    # Default fallback: Semantic codebase search (works cleanly in non-tty agent environments)
-    query = cmd
+    # Default fallback: Semantic / Exact / Regex codebase search
+    exact = False
+    is_regex = False
+    files_only = False
+    top_k = 3
     paths = []
-    idx = 1
+    query_parts = []
+
+    idx = 0
     while idx < len(args):
         a = args[idx]
-        if a.startswith("--path="):
+        if a in ("--exact", "-F"):
+            exact = True
+        elif a in ("--regex", "-e"):
+            is_regex = True
+            if idx + 1 < len(args) and not args[idx + 1].startswith("-"):
+                idx += 1
+                query_parts.append(args[idx])
+        elif a.startswith("-e") and len(a) > 2:
+            is_regex = True
+            query_parts.append(a[2:])
+        elif a in ("--files", "-l"):
+            files_only = True
+            top_k = max(top_k, 30)
+        elif a == "--all":
+            top_k = max(top_k, 30)
+        elif a.startswith("--top-k="):
+            try:
+                top_k = max(1, min(100, int(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a in ("--top-k", "-n") and idx + 1 < len(args):
+            idx += 1
+            try:
+                top_k = max(1, min(100, int(args[idx])))
+            except ValueError:
+                pass
+        elif a.startswith("--path="):
             p = a[7:].strip()
             if p:
                 paths.append(p)
@@ -1143,12 +1175,23 @@ def main():
             idx += 1
             paths.append(args[idx])
         elif not a.startswith("-"):
-            paths.append(a)
+            if not query_parts:
+                query_parts.append(a)
+            else:
+                paths.append(a)
         idx += 1
 
-    payload = {"action": "search", "query": query, "cwd": cwd, "top_k": 3}
+    query = query_parts[0] if query_parts else cmd
+    payload = {"action": "search", "query": query, "cwd": cwd, "top_k": top_k}
+    if exact:
+        payload["exact"] = True
+    if is_regex:
+        payload["regex"] = True
+    if files_only:
+        payload["files_only"] = True
     if paths:
         payload["paths"] = paths
+
     resp = send_request(payload)
     if is_json:
         print(json.dumps(resp or {"status": "error", "message": "Daemon error"}, indent=2))
@@ -1159,7 +1202,22 @@ def main():
     elif resp and resp.get("status") == "warning":
         print(f"\n[Notice] {resp.get('message')}")
     elif resp and resp.get("status") == "ok":
-        print_search_results(query, resp.get("results", []))
+        results = resp.get("results", [])
+        if files_only:
+            if not results:
+                print(f"No files matched: '{query}'")
+            else:
+                for r in results:
+                    print(r.get("filepath", ""))
+        elif is_compact:
+            if not results:
+                print(f"NO_MATCH: {query}")
+            else:
+                for r in results:
+                    snip = r.get("snippet", "").replace("\n", " ").strip()
+                    print(f"{r.get('filepath')}:{r.get('lineno')} | {snip}")
+        else:
+            print_search_results(query, results)
     else:
         print(f"No code snippets matched keywords from: '{query}'")
 

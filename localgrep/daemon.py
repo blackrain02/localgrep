@@ -285,13 +285,63 @@ def compute_file_path_score(filepath, terms, query, is_symbol_intent=False, is_t
 
     return score
 
-def search_literal_scoped(query, cwd, search_dirs, top_k=5):
-    """Literal fixed-string ripgrep search when explicitly scoped to specific files/dirs."""
+def resolve_default_search_dirs(cwd):
+    target_candidates = ["resources", "app", "routes", "config", "src", "packages", "lib", "Modules"]
+    modules_cfg = os.path.join(cwd, "config", "modules.php")
+    if os.path.isfile(modules_cfg):
+        try:
+            with open(modules_cfg, "r", encoding="utf-8", errors="ignore") as f:
+                cfg_text = f.read()
+            m = re.search(r"['\"]modules['\"]\s*=>\s*base_path\(['\"]([^'\"]+)['\"]\)", cfg_text)
+            if m:
+                custom_module_path = m.group(1).strip("/\\")
+                if custom_module_path and custom_module_path not in target_candidates:
+                    target_candidates.append(custom_module_path)
+        except Exception:
+            pass
+    target_dirs = [d for d in target_candidates if os.path.isdir(os.path.join(cwd, d))]
+    return target_dirs if target_dirs else ["."]
+
+def search_literal_scoped(query, cwd, search_dirs, top_k=5, is_regex=False, files_only=False, exclude_globs=None):
+    """Exact literal or regex search across specified dirs/files (rg with Pure-Python fallback)."""
     q = query.strip()
     if not q or not search_dirs:
         return []
     try:
-        cmd = ["rg", "-H", "-i", "-F", "-n", "-C", "2", "--max-count", "30", "-e", q] + search_dirs
+        from localgrep.scanner import has_rg, py_search_text
+    except ImportError:
+        from scanner import has_rg, py_search_text
+
+    globs = exclude_globs or []
+    if not has_rg():
+        res = py_search_text(
+            q, cwd, search_dirs, exclude_globs=globs,
+            fixed_string=(not is_regex), max_results=top_k
+        )
+        if files_only:
+            seen = []
+            for r in res:
+                if r["filepath"] not in seen:
+                    seen.append(r["filepath"])
+            return [{"score": 100.0, "filepath": fp, "lineno": "1", "snippet": fp} for fp in seen[:top_k]]
+        return res
+
+    try:
+        if files_only:
+            cmd = ["rg", "-l", "-i"] + globs
+            if not is_regex:
+                cmd.append("-F")
+            cmd += ["-e", q] + search_dirs
+            res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+            if not res.stdout:
+                return []
+            files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
+            return [{"score": 100.0, "filepath": fp, "lineno": "1", "snippet": fp} for fp in files[:top_k]]
+
+        cmd = ["rg", "-H", "-i", "-n", "-C", "2", "--max-count", str(max(30, top_k))] + globs
+        if not is_regex:
+            cmd.append("-F")
+        cmd += ["-e", q] + search_dirs
         res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
         if not res.stdout:
             return []
@@ -1147,6 +1197,9 @@ def handle_client(conn):
             resp = run_selftest(cwd)
         else:
             query = req.get("query", "")
+            exact = bool(req.get("exact", False))
+            is_regex = bool(req.get("regex", False))
+            files_only = bool(req.get("files_only", False))
             raw_paths = req.get("paths") or ([] if not req.get("path") else [req.get("path")])
             explicit_paths = False
             search_dirs = None
@@ -1166,18 +1219,35 @@ def handle_client(conn):
                     search_dirs = resolved_paths
                     explicit_paths = True
 
-            terms = extract_search_terms(query)
-            if not terms and query.strip() and not explicit_paths:
-                resp = {
-                    "status": "warning",
-                    "message": "Query contains no Latin keywords. Please use English/Latin terms for code search (e.g. 'payment callback').",
-                    "results": []
-                }
-            else:
-                res = get_candidates(query, cwd, top_k=top_k, search_dirs=search_dirs, explicit_paths=explicit_paths)
-                if not res and explicit_paths and query.strip():
-                    res = search_literal_scoped(query, cwd, search_dirs, top_k=top_k)
+            default_globs = [
+                "--glob", "!node_modules/**", "--glob", "!.git/**",
+                "--glob", "!storage/**", "--glob", "!public/**", "--glob", "!dist/**",
+                "--glob", "!resources/js/ziggy*.js", "--glob", "!**/ziggy.js", "--glob", "!*.lock"
+            ]
+
+            if exact or is_regex or files_only:
+                dirs_to_use = search_dirs if search_dirs else resolve_default_search_dirs(cwd)
+                globs_to_use = [] if explicit_paths else default_globs
+                res = search_literal_scoped(
+                    query, cwd, dirs_to_use, top_k=top_k,
+                    is_regex=is_regex, files_only=files_only, exclude_globs=globs_to_use
+                )
                 resp = {"status": "ok", "results": res}
+            else:
+                terms = extract_search_terms(query)
+                if not terms and query.strip() and not explicit_paths:
+                    resp = {
+                        "status": "warning",
+                        "message": "Query contains no Latin keywords. Use --exact/-F or pass a file path for literal search.",
+                        "results": []
+                    }
+                else:
+                    res = get_candidates(query, cwd, top_k=top_k, search_dirs=search_dirs, explicit_paths=explicit_paths)
+                    if not res and query.strip():
+                        dirs_to_use = search_dirs if search_dirs else resolve_default_search_dirs(cwd)
+                        globs_to_use = [] if explicit_paths else default_globs
+                        res = search_literal_scoped(query, cwd, dirs_to_use, top_k=top_k, exclude_globs=globs_to_use)
+                    resp = {"status": "ok", "results": res}
 
         conn.sendall(json.dumps(resp).encode('utf-8'))
     except Exception as e:

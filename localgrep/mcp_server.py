@@ -16,29 +16,60 @@ except ImportError:
 app = MCPServer("localgrep")
 
 @app.tool()
-def localgrep_search(query: str, path: str = ".", top_k: int = 3) -> str:
+def localgrep_search(
+    query: str,
+    path: str = ".",
+    scope: str = "",
+    top_k: int = 5,
+    exact: bool = False,
+    regex: bool = False,
+    files_only: bool = False,
+) -> str:
     """
-    Search the codebase semantically for concepts, components, models, routes, or functions.
-    Returns ranked code snippets with file paths and line numbers without indexing overhead.
+    Fastest way to search code, symbols, literals, or regex patterns (replaces grep/rg).
+    Supports semantic search, exact literal (--exact), regex alternation ('a|b'), file-only list,
+    and path/file scoping via `scope` (or passing a file path in `path`).
     """
-    cwd = os.path.abspath(path)
-    payload = {"action": "search", "query": query, "cwd": cwd, "top_k": top_k}
+    abs_p = os.path.abspath(path)
+    if os.path.isfile(abs_p):
+        cwd = os.path.dirname(abs_p)
+        paths = [os.path.basename(abs_p)]
+    else:
+        cwd = abs_p
+        paths = [scope.strip()] if scope.strip() else []
+
+    payload = {
+        "action": "search",
+        "query": query,
+        "cwd": cwd,
+        "top_k": top_k,
+        "exact": exact,
+        "regex": regex,
+        "files_only": files_only,
+    }
+    if paths:
+        payload["paths"] = paths
+
     resp = send_request(payload)
-    if not resp or resp.get("status") != "ok":
-        return f"No code snippets matched keywords from: '{query}'"
+    if not resp:
+        return "Error: LocalGrep daemon unreachable."
+    if resp.get("status") == "error":
+        return f"Error: {resp.get('message')}"
+    if resp.get("status") != "ok":
+        return resp.get("message", f"NO_MATCH: '{query}'")
 
     results = resp.get("results", [])
     if not results:
-        return f"No code snippets matched keywords from: '{query}'"
+        return f"NO_MATCH: '{query}'"
 
-    out = [f"=== Top Relevant Results for: '{query}' ==="]
+    if files_only:
+        return "\n".join(item.get("filepath", "") for item in results)
+
+    lines = []
     for item in results:
-        score = item["score"]
-        filepath = item["filepath"]
-        lineno = item["lineno"]
-        snippet = item["snippet"]
-        out.append(f"\n[Score: {score:+.2f}] {filepath}:{lineno}\n{'-'*50}\n{snippet}\n{'-'*50}")
-    return "\n".join(out)
+        snip = item.get("snippet", "").replace("\n", " ").strip()
+        lines.append(f"{item['filepath']}:{item['lineno']} | {snip}")
+    return "\n".join(lines)
 
 @app.tool()
 def localgrep_prune(file_path: str, query: str, top_k: int = 2) -> str:
@@ -566,14 +597,11 @@ def localgrep_selftest(path: str = ".") -> str:
     against live project benchmarks to ensure zero false positives or broken gates.
     """
     cwd = os.path.abspath(path)
-    payload = {"action": "selftest", "cwd": cwd}
-    resp = send_request(payload)
-    if not resp:
-        return "Error: LocalGrep daemon unreachable."
     try:
-        from localgrep.selftest import format_selftest_text
+        from localgrep.selftest import run_selftest, format_selftest_text
     except ImportError:
-        from selftest import format_selftest_text
+        from selftest import run_selftest, format_selftest_text
+    resp = run_selftest(cwd)
     return format_selftest_text(resp)
 
 def main():

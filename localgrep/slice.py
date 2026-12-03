@@ -277,6 +277,35 @@ def extract_file_slice(filepath: str, symbol: str, cwd: str = ".") -> Dict[str, 
 
     target_method = find_target_in_methods(methods, symbol)
     if not target_method:
+        # Forgiving fallback: locate literal occurrence inside file and slice around it
+        sym_clean = symbol.strip().lower()
+        hit_line = None
+        if sym_clean:
+            for idx, l_text in enumerate(lines, start=1):
+                if sym_clean in l_text.lower():
+                    hit_line = idx
+                    break
+        if hit_line is not None:
+            win_start = max(1, hit_line - 12)
+            win_end = min(total_lines, hit_line + 20)
+            out_lines = []
+            if win_start > 1:
+                out_lines.append(f"  /* ... lines 1-{win_start - 1} pruned ... */")
+            for ln in range(win_start, win_end + 1):
+                out_lines.append(f"  {ln:4d}: {lines[ln - 1].rstrip()}")
+            if win_end < total_lines:
+                out_lines.append(f"  /* ... lines {win_end + 1}-{total_lines} pruned ... */")
+            sliced_count = win_end - win_start + 1
+            saving = round((1 - sliced_count / max(1, total_lines)) * 100, 1)
+            return {
+                "status": "ok",
+                "filepath": filepath,
+                "symbol": symbol,
+                "total_lines": total_lines,
+                "sliced_lines": sliced_count,
+                "saving_pct": f"{max(0.0, saving)}%",
+                "skeleton": "\n".join(out_lines)
+            }
         return {
             "status": "error",
             "message": f"Target symbol '{symbol}' was not found in {filepath}. Available methods: {', '.join([m['name'] for m in methods if m['name']][:10])}"
