@@ -344,12 +344,56 @@ def main():
     cwd = os.getcwd()
     cmd = args[0]
 
+    # Subcommand --help / -h support (avoiding exit 1 on `lg patch --help`, etc.)
+    if len(args) > 1 and ("--help" in args[1:] or "-h" in args[1:]) and cmd != "test-isolate":
+        subcmd_help = {
+            "patch": (
+                "Usage: lg patch <file> [options] [--dry-run] [--force] [--json]\n"
+                "  -s, --search <block>         Exact or whitespace-tolerant search block\n"
+                "  -r, --replace <block>        Replacement block\n"
+                "  -sf, --search-file <path>    Read search block from file (shell-safe)\n"
+                "  -rf, --replace-file <path>   Read replacement block from file (shell-safe)\n"
+                "  -j, --json-input <file|json> JSON payload with {search, replace} (or stdin)\n"
+                "  --dry-run                    Preview diff without modifying disk\n"
+                "  --force                      Bypass pre-flight syntax rollback"
+            ),
+            "verify-patch": (
+                "Usage: lg verify-patch <file> [target_block] [--json]\n"
+                "  Validates uniqueness, resolves StartLine/EndLine, and checks indentation."
+            ),
+            "route": (
+                "Usage: lg route '<uri|name|controller>' [--name=<n1,n2>] [--path=<p1,p2>] [--json]\n"
+                "  Maps route directly to Controller action, line number, and Inertia/Blade view."
+            ),
+            "slice": (
+                "Usage: lg slice <file> '<symbol|<template>|<script>>' [--json]\n"
+                "  Extracts skeletonized file context around target method or Vue SFC section."
+            ),
+            "error-decode": (
+                "Usage: lg error-decode [log_path|error_text|--file <path>] [--json]\n"
+                "  Distills PHP/Laravel/Python logs or stdin traces to innermost app frame & SQL."
+            ),
+            "audit-diff": (
+                "Usage: lg audit-diff [--staged] [--file <path>] [--json]\n"
+                "  Audits git diff & untracked code files for debug calls, markers, secrets & PHP lints."
+            ),
+            "factory": "Usage: lg factory <Model> [--json]",
+            "importgraph": "Usage: lg importgraph <file> [--json]",
+            "diff-context": "Usage: lg diff-context [--staged] [--file <path>] [--json]",
+            "selftest": "Usage: lg selftest [--json]",
+        }
+        if cmd in subcmd_help:
+            print(subcmd_help[cmd])
+        else:
+            print(f"Usage: lg {cmd} [args...] [--json]  (Run `lg --help` for full command list)")
+        sys.exit(0)
+
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.8.1"}))
+            print(json.dumps({"version": "0.8.2"}))
         else:
-            print("LocalGrep v0.8.1")
+            print("LocalGrep v0.8.2")
         return
 
     if cmd == "stop":
@@ -685,7 +729,7 @@ def main():
         return
 
     if cmd == "route":
-        query = args[1] if len(args) > 1 else ""
+        query = " ".join(args[1:]) if len(args) > 1 else ""
         payload = {"action": "route", "query": query, "cwd": cwd, "top_k": 5}
         resp = send_request(payload)
         if is_json:
@@ -1087,12 +1131,32 @@ def main():
 
     # Default fallback: Semantic codebase search (works cleanly in non-tty agent environments)
     query = cmd
+    paths = []
+    idx = 1
+    while idx < len(args):
+        a = args[idx]
+        if a.startswith("--path="):
+            p = a[7:].strip()
+            if p:
+                paths.append(p)
+        elif a == "--path" and idx + 1 < len(args):
+            idx += 1
+            paths.append(args[idx])
+        elif not a.startswith("-"):
+            paths.append(a)
+        idx += 1
+
     payload = {"action": "search", "query": query, "cwd": cwd, "top_k": 3}
+    if paths:
+        payload["paths"] = paths
     resp = send_request(payload)
     if is_json:
         print(json.dumps(resp or {"status": "error", "message": "Daemon error"}, indent=2))
         return
-    if resp and resp.get("status") == "warning":
+    if resp and resp.get("status") == "error":
+        print(f"Error: {resp.get('message')}")
+        sys.exit(1)
+    elif resp and resp.get("status") == "warning":
         print(f"\n[Notice] {resp.get('message')}")
     elif resp and resp.get("status") == "ok":
         print_search_results(query, resp.get("results", []))

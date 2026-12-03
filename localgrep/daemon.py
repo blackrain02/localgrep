@@ -285,9 +285,49 @@ def compute_file_path_score(filepath, terms, query, is_symbol_intent=False, is_t
 
     return score
 
-def get_candidates(query, cwd, top_k=3, max_candidates=50, search_dirs=None, is_test_search=False):
+def search_literal_scoped(query, cwd, search_dirs, top_k=5):
+    """Literal fixed-string ripgrep search when explicitly scoped to specific files/dirs."""
+    q = query.strip()
+    if not q or not search_dirs:
+        return []
+    try:
+        cmd = ["rg", "-H", "-i", "-F", "-n", "-C", "2", "--max-count", "30", "-e", q] + search_dirs
+        res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+        if not res.stdout:
+            return []
+        blocks = res.stdout.strip().split("\n--\n")
+        results = []
+        for block in blocks[:top_k]:
+            filepath = ""
+            matching_lineno = None
+            clean_lines = []
+            for l in block.strip().split("\n"):
+                m = re.match(r'^([^:\-]+)[:\-]([0-9]+)[:\-](.*)$', l)
+                if m:
+                    f, ln, code = m.group(1), m.group(2), m.group(3)
+                    if not filepath:
+                        filepath = f
+                    if ':' in l and matching_lineno is None:
+                        matching_lineno = ln
+                    clean_lines.append(code)
+                else:
+                    clean_lines.append(l)
+            if filepath:
+                results.append({
+                    "score": 100.0,
+                    "filepath": filepath,
+                    "lineno": matching_lineno or "1",
+                    "snippet": " ".join(clean_lines)[:140]
+                })
+        return results
+    except Exception:
+        return []
+
+def get_candidates(query, cwd, top_k=3, max_candidates=50, search_dirs=None, is_test_search=False, explicit_paths=False):
     terms = extract_search_terms(query)
     if not terms:
+        if explicit_paths and search_dirs:
+            return search_literal_scoped(query, cwd, search_dirs, top_k=top_k)
         return []
 
     expanded = expand_search_terms(terms, max_terms=12)
@@ -331,13 +371,14 @@ def get_candidates(query, cwd, top_k=3, max_candidates=50, search_dirs=None, is_
         "--glob", "!**/ziggy.d.ts",
         "--glob", "!*.lock"
     ]
-    if not is_test_search:
-        if "." in search_dirs:
-            globs += ["--glob", "!vendor/**"]
-        if not search_dirs or "tests" not in search_dirs:
-            globs += ["--glob", "!tests/**"]
-    if not any(k in query.lower() for k in ("lang", "translation", "locale", "dictionary")):
-        globs += ["--glob", "!**/lang/**", "--glob", "!**/locales/**", "--glob", "!lang/**", "--glob", "!locales/**"]
+    if not explicit_paths:
+        if not is_test_search:
+            if "." in search_dirs:
+                globs += ["--glob", "!vendor/**"]
+            if not search_dirs or "tests" not in search_dirs:
+                globs += ["--glob", "!tests/**"]
+        if not any(k in query.lower() for k in ("lang", "translation", "locale", "dictionary")):
+            globs += ["--glob", "!**/lang/**", "--glob", "!**/locales/**", "--glob", "!lang/**", "--glob", "!locales/**"]
 
     # Path search
     try:
@@ -1106,15 +1147,36 @@ def handle_client(conn):
             resp = run_selftest(cwd)
         else:
             query = req.get("query", "")
+            raw_paths = req.get("paths") or ([] if not req.get("path") else [req.get("path")])
+            explicit_paths = False
+            search_dirs = None
+            if raw_paths:
+                resolved_paths = []
+                for p in raw_paths:
+                    p_clean = p.strip()
+                    if not p_clean:
+                        continue
+                    cand_p = p_clean if os.path.isabs(p_clean) else os.path.join(cwd, p_clean)
+                    if not os.path.exists(cand_p):
+                        resp = {"status": "error", "message": f"Specified search path not found: '{p_clean}'"}
+                        conn.sendall(json.dumps(resp).encode('utf-8'))
+                        return
+                    resolved_paths.append(os.path.relpath(cand_p, cwd) if not os.path.isabs(p_clean) else cand_p)
+                if resolved_paths:
+                    search_dirs = resolved_paths
+                    explicit_paths = True
+
             terms = extract_search_terms(query)
-            if not terms and query.strip():
+            if not terms and query.strip() and not explicit_paths:
                 resp = {
                     "status": "warning",
                     "message": "Query contains no Latin keywords. Please use English/Latin terms for code search (e.g. 'payment callback').",
                     "results": []
                 }
             else:
-                res = get_candidates(query, cwd, top_k=top_k)
+                res = get_candidates(query, cwd, top_k=top_k, search_dirs=search_dirs, explicit_paths=explicit_paths)
+                if not res and explicit_paths and query.strip():
+                    res = search_literal_scoped(query, cwd, search_dirs, top_k=top_k)
                 resp = {"status": "ok", "results": res}
 
         conn.sendall(json.dumps(resp).encode('utf-8'))

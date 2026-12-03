@@ -28,7 +28,8 @@ IGNORED_EXTENSIONS = {
     ".mp4", ".webm", ".mp3", ".wav", ".ogg",
     ".woff", ".woff2", ".ttf", ".eot",
     ".zip", ".tar", ".gz", ".rar", ".7z",
-    ".pdf", ".lock"
+    ".pdf", ".lock", ".sql", ".csv", ".xlsx", ".xls",
+    ".log", ".map", ".min.js", ".min.css", ".sqlite", ".db", ".bin", ".onnx", ".pyc"
 }
 
 def scan_lines_for_issues(lines: List[Tuple[int, str]], file_path: str) -> List[Dict[str, Any]]:
@@ -116,6 +117,8 @@ def get_untracked_files(cwd: str) -> List[str]:
 def audit_file_direct(full_path: str, rel_path: str) -> List[Dict[str, Any]]:
     """Audit an entire file directly (used for untracked files or direct --file targets)."""
     try:
+        if os.path.getsize(full_path) > 512 * 1024:
+            return []
         with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
             lines = [(i + 1, line) for i, line in enumerate(f.readlines())]
         return scan_lines_for_issues(lines, rel_path)

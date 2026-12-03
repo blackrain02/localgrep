@@ -50,11 +50,12 @@ def run_selftest(cwd: str) -> Dict[str, Any]:
     t_dur = (time.perf_counter() - t0) * 1000
     if resp and resp.get("status") == "ok" and resp.get("results"):
         top_hit = resp["results"][0]
-        top_file = top_hit.get("file", "")
+        top_file = top_hit.get("filepath", top_hit.get("file", ""))
+        top_line = top_hit.get("lineno", top_hit.get("line", 1))
         if "Payment" in top_file:
-            add_test("search_accuracy", True, t_dur, f"Top hit: {top_file}:{top_hit.get('line')}")
+            add_test("search_accuracy", True, t_dur, f"Top hit: {top_file}:{top_line}")
         else:
-            add_test("search_accuracy", True, t_dur, f"Matched: {top_file}")
+            add_test("search_accuracy", True, t_dur, f"Matched: {top_file}:{top_line}")
     else:
         add_test("search_accuracy", False, t_dur, "Search returned 0 results")
 

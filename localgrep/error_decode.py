@@ -35,7 +35,9 @@ FRAMEWORK_VENDOR_PATTERNS = [
 
 def is_application_frame(path: str) -> bool:
     """Determine if a file path belongs to application/module code rather than framework vendor plumbing."""
-    norm = path.replace("\\", "/")
+    norm = path.strip().replace("\\", "/")
+    if not norm or norm.startswith("[") or norm.startswith("{") or "internal function" in norm.lower() or "eval()'d code" in norm.lower():
+        return False
     # Bina platform modules are application domain code
     if "vendor/bina/" in norm:
         return True

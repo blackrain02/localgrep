@@ -381,6 +381,32 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
         target_method = m_query_method.group(1).upper()
         q_clean = m_query_method.group(2).strip()
 
+    # Parse --name=... / --path=... filters (artisan route:list compatibility)
+    name_filters = []
+    path_filters = []
+    remaining_tokens = []
+    tokens = q_clean.split()
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("--name="):
+            name_filters.extend([x.strip().lower() for x in tok[7:].split(",") if x.strip()])
+        elif tok == "--name" and i + 1 < len(tokens):
+            i += 1
+            name_filters.extend([x.strip().lower() for x in tokens[i].split(",") if x.strip()])
+        elif tok.startswith("--path="):
+            path_filters.extend([x.strip("/ ").lower() for x in tok[7:].split(",") if x.strip("/ ")])
+        elif tok == "--path" and i + 1 < len(tokens):
+            i += 1
+            path_filters.extend([x.strip("/ ").lower() for x in tokens[i].split(",") if x.strip("/ ")])
+        else:
+            remaining_tokens.append(tok)
+        i += 1
+
+    if name_filters or path_filters:
+        top_k = max(top_k, 15)
+        q_clean = " ".join(remaining_tokens).strip()
+
     q_lower = q_clean.lower().strip("/").replace(" ", "")
 
     candidates = []
@@ -403,27 +429,42 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
                 else:
                     continue
 
-            if q_lower == uri_lower:
-                score += 40.0
-            elif q_lower == name_lower:
-                score += 38.0
-            elif q_lower in uri_lower:
-                score += 20.0
-            elif q_lower in name_lower:
-                score += 18.0
-            elif q_lower in ctrl_lower:
-                score += 14.0
-            elif q_lower in action_lower:
-                score += 10.0
+            if name_filters:
+                matched_nf = [nf for nf in name_filters if nf in name_lower]
+                if not matched_nf:
+                    continue
+                for nf in matched_nf:
+                    score += 40.0 if nf == name_lower else 25.0
 
-            q_words = re.findall(r"[a-zA-Z0-9]+", q_clean.lower())
-            for w in q_words:
-                if w in uri_lower:
-                    score += 5.0
-                if w in name_lower:
-                    score += 4.0
-                if w in ctrl_lower:
-                    score += 2.0
+            if path_filters:
+                matched_pf = [pf for pf in path_filters if pf in uri_lower]
+                if not matched_pf:
+                    continue
+                for pf in matched_pf:
+                    score += 40.0 if pf == uri_lower else 25.0
+
+            if q_lower:
+                if q_lower == uri_lower:
+                    score += 40.0
+                elif q_lower == name_lower:
+                    score += 38.0
+                elif q_lower in uri_lower:
+                    score += 20.0
+                elif q_lower in name_lower:
+                    score += 18.0
+                elif q_lower in ctrl_lower:
+                    score += 14.0
+                elif q_lower in action_lower:
+                    score += 10.0
+
+                q_words = re.findall(r"[a-zA-Z0-9]+", q_clean.lower())
+                for w in q_words:
+                    if w in uri_lower:
+                        score += 5.0
+                    if w in name_lower:
+                        score += 4.0
+                    if w in ctrl_lower:
+                        score += 2.0
 
             if score > 0.0:
                 candidates.append((score, parsed, use_map))
@@ -461,7 +502,7 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
 
     # Discover direct Inertia pages matching query
     pages_dir = os.path.join(cwd, "resources", "js", "Pages")
-    if os.path.isdir(pages_dir) and len(unique_results) < top_k:
+    if q_lower and os.path.isdir(pages_dir) and len(unique_results) < top_k:
         try:
             for root, _, files in os.walk(pages_dir):
                 for f in files:
@@ -490,6 +531,8 @@ def lookup_route(query: str, cwd: str, top_k: int = 5) -> Dict[str, Any]:
                                 })
                     if len(unique_results) >= top_k:
                         break
+                if len(unique_results) >= top_k:
+                    break
         except Exception:
             pass
 

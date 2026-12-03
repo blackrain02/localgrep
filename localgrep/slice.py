@@ -235,6 +235,31 @@ def extract_file_slice(filepath: str, symbol: str, cwd: str = ".") -> Dict[str, 
     elif ext in (".js", ".jsx"):
         methods = parse_ts_js_methods(lines, "javascript")
     elif ext == ".vue":
+        sym_norm = symbol.strip().lower().strip("<>")
+        if sym_norm in ("template", "script", "style"):
+            full_text = "".join(lines)
+            sec_match = re.search(rf'<{sym_norm}(\s+[^>]*)?>.*?</{sym_norm}>', full_text, re.DOTALL | re.IGNORECASE)
+            if sec_match:
+                s_line = full_text[:sec_match.start()].count('\n') + 1
+                e_line = full_text[:sec_match.end()].count('\n') + 1
+                out_lines = []
+                if s_line > 1:
+                    out_lines.append(f"  /* ... lines 1-{s_line - 1} pruned ... */")
+                for ln in range(s_line, min(e_line, total_lines) + 1):
+                    out_lines.append(f"  {ln:4d}: {lines[ln - 1].rstrip()}")
+                if e_line < total_lines:
+                    out_lines.append(f"  /* ... lines {e_line + 1}-{total_lines} pruned ... */")
+                sliced_count = e_line - s_line + 1
+                saving = round((1 - sliced_count / max(1, total_lines)) * 100, 1)
+                return {
+                    "status": "ok",
+                    "filepath": filepath,
+                    "symbol": symbol,
+                    "total_lines": total_lines,
+                    "sliced_lines": sliced_count,
+                    "saving_pct": f"{max(0.0, saving)}%",
+                    "skeleton": "\n".join(out_lines)
+                }
         methods, template_range = parse_vue_methods(lines)
 
     # Fallback method extraction via regex if parser produced nothing
