@@ -20,8 +20,8 @@ Modern AI coding agents (Claude, Gemini, GPT-4) waste millions of tokens doing b
 ## The Solution: LocalGrep (`lg`)
 
 `lg` is an index-free hybrid retrieval engine designed specifically for developer workstations and AI coding assistants:
-1. **Zero-Index / Branch Agnostic**: Runs directly against working tree files using `ripgrep` for instant candidate retrieval.
-2. **Sub-millisecond ONNX Cross-Encoder**: Reranks code candidates using a quantized/optimized CPU cross-encoder (`ms-marco-MiniLM-L-6-v2`) via ONNX Runtime (<1ms per pair) with transparent PyTorch fallback.
+1. **Zero-Index / Branch Agnostic**: Runs directly against working tree files using `ripgrep` when present, with a seamless built-in Pure-Python scanner fallback when `rg` is absent.
+2. **Pure-AST & Lexical Scoring Engine**: Zero-latency deterministic ranking without heavyweight ONNX/PyTorch model dependencies.
 3. **Tree-sitter AST-Aware Context Pruner**: Parses functions, methods, classes, and traits directly from the AST in Python, PHP, TypeScript, JavaScript, Go, Rust, and Java — returning clean, complete syntactic blocks instead of arbitrary line slices.
 4. **Native MCP Server**: Exposes semantic search, AST pruning, test finding, and root-cause localization directly to Claude Code, Antigravity, Cursor, and Windsurf as native tools.
 
@@ -42,7 +42,7 @@ Modern AI coding agents (Claude, Gemini, GPT-4) waste millions of tokens doing b
 
 ### Requirements
 - Linux or macOS
-- `ripgrep` (`rg`)
+- Python 3.9+ (optional `ripgrep` for extra speed; built-in Pure-Python fallback included)
 - Python 3.9+
 
 ```bash
