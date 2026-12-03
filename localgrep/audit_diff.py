@@ -17,8 +17,9 @@ TEMP_MARKERS = [
 
 SECRET_PATTERNS = [
     (re.compile(r'\b(AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}\b'), "AWS Access Key ID", "critical"),
-    (re.compile(r'(?i)(aws_secret_access_key|aws_access_key_id|aws_session_token)\s*[:=]\s*[\'"][a-zA-Z0-9/+=]{16,}[\'"]'), "AWS Secret/Session credential", "critical"),
-    (re.compile(r'(?i)(aws[_-]?secret[_-]?(?:access[_-]?)?key)\s*[:=]\s*[\'"][a-zA-Z0-9/+=]{20,}[\'"]'), "AWS Secret Access Key", "critical"),
+    (re.compile(r'(?i)(?:aws[_-]?secret(?:[_-]?(?:access[_-]?)?key)?|secret[_-]?access[_-]?key)\s*[:=]\s*[\'"][a-zA-Z0-9/+=]{16,}[\'"]'), "AWS Secret Access Key", "critical"),
+    (re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}\b'), "GitLab Personal Access Token", "critical"),
+    (re.compile(r'https?://(?:discord\.com|discordapp\.com)/api/webhooks/[0-9]+/[A-Za-z0-9_-]+'), "Discord Webhook URL", "critical"),
     (re.compile(r'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b'), "GitHub Token", "critical"),
     (re.compile(r'\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b'), "Stripe Live Key", "critical"),
     (re.compile(r'\bxox[baprs]-[0-9A-Za-z-]{10,}\b'), "Slack Token", "critical"),
@@ -89,7 +90,15 @@ def scan_lines_for_issues(lines: List[Tuple[int, str]], file_path: str) -> List[
 
         # Check Secret Patterns (even in docs)
         for pat, desc, severity in SECRET_PATTERNS:
-            if pat.search(stripped):
+            m = pat.search(stripped)
+            if m:
+                if desc == "Hardcoded password literal":
+                    pm = re.search(r"""[:=]\s*['"]([^'"]+)['"]""", m.group(0))
+                    if pm and pm.group(1).strip().lower() in {
+                        "password", "secret", "changeme", "123456", "12345678",
+                        "example", "placeholder", "your_password", "test", "dummy",
+                    }:
+                        continue
                 issues.append({
                     "file": file_path,
                     "line": line_no,

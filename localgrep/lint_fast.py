@@ -174,6 +174,12 @@ def lint_vue(filepath: str, lines: List[str], cwd: str = ".") -> List[Dict[str, 
             else:
                 base_cand = os.path.normpath(os.path.join(file_dir, imp_path))
             candidates = [base_cand] + [base_cand + ext for ext in (".vue", ".ts", ".js", ".tsx", ".jsx", "/index.ts", "/index.js")]
+            if base_cand.endswith(".js"):
+                stem = base_cand[:-3]
+                candidates.extend([stem + ".ts", stem + ".tsx", stem + "/index.ts"])
+            elif base_cand.endswith(".jsx"):
+                stem = base_cand[:-4]
+                candidates.extend([stem + ".tsx", stem + ".ts"])
             if not any(os.path.isfile(c) for c in candidates):
                 issues.append({
                     "line": line_no,

@@ -77,8 +77,8 @@ def parse_vue_reactive_elements(script: str) -> Dict[str, Any]:
                 cur_line.append(ch)
             i += 1
         depth_1_text = "".join(cur_line)
-        for line in depth_1_text.splitlines():
-            pm = re.match(r"""^\s*['"]?([a-zA-Z0-9_]+)['"]?\s*:""", line)
+        for seg in re.split(r"[\n,]", depth_1_text):
+            pm = re.match(r"""^\s*['"]?([a-zA-Z0-9_]+)['"]?\s*:""", seg)
             if pm:
                 props.add(pm.group(1))
 

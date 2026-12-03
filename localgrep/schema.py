@@ -52,8 +52,8 @@ def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
     columns = []
     seen = set()
 
-    create_files = [f for f in migration_files if f"create_{table_name}_table" in f]
-    other_files = [f for f in migration_files if f not in create_files]
+    create_files = sorted([f for f in migration_files if f"create_{table_name}_table" in f], key=lambda f: os.path.basename(f))
+    other_files = sorted([f for f in migration_files if f not in create_files], key=lambda f: os.path.basename(f))
     ordered_files = create_files + other_files
 
     for mf in ordered_files:
@@ -67,9 +67,36 @@ def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
             pat = rf"Schema::(?:create|table)\s*\(\s*['\"]{table_name}['\"]\s*,\s*function\s*\([^\)]*\)\s*\{{(?P<body>.*?)\}}\s*\);"
             for match in re.finditer(pat, up_content, re.DOTALL):
                 body = match.group("body")
-                col_matches = re.findall(r"\$table->([a-zA-Z0-9_]+)\s*\((.*?)\)(.*?);", body)
+                col_matches = re.findall(r"\$table->([a-zA-Z0-9_]+)\s*\((.*?)\)(.*?);", body, re.DOTALL)
                 for col_type, col_args, modifiers in col_matches:
-                    if col_type.startswith("drop") or col_type in ("index", "unique", "primary", "foreign", "renameColumn"):
+                    if col_type in ("dropColumn", "drop"):
+                        dropped = re.findall(r"['\"]([a-zA-Z0-9_]+)['\"]", col_args)
+                        for dc in dropped:
+                            seen.discard(dc)
+                        if dropped:
+                            columns = [c for c in columns if c["name"] not in dropped]
+                        continue
+                    if col_type == "renameColumn":
+                        ren = re.findall(r"['\"]([a-zA-Z0-9_]+)['\"]", col_args)
+                        if len(ren) >= 2:
+                            old_c, new_c = ren[0], ren[1]
+                            if old_c in seen:
+                                seen.discard(old_c)
+                                seen.add(new_c)
+                                for c in columns:
+                                    if c["name"] == old_c:
+                                        c["name"] = new_c
+                        continue
+                    if col_type == "dropSoftDeletes":
+                        seen.discard("deleted_at")
+                        columns = [c for c in columns if c["name"] != "deleted_at"]
+                        continue
+                    if col_type == "dropTimestamps":
+                        for ts_col in ("created_at", "updated_at"):
+                            seen.discard(ts_col)
+                        columns = [c for c in columns if c["name"] not in ("created_at", "updated_at")]
+                        continue
+                    if col_type.startswith("drop") or col_type in ("index", "unique", "primary", "foreign"):
                         continue
 
                     if col_type == "timestamps":

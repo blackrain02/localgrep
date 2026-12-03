@@ -52,7 +52,7 @@ def find_callers(
         hits = search_lines(
             clean_sym, cwd, search_dirs,
             exclude_globs=["**/*.md", "**/node_modules/**", "**/storage/**", "**/vendor/laravel/**"],
-            fixed_string=True, max_results=5000
+            fixed_string=True, word_boundary=True, max_results=10000
         )
         raw_output = "\n".join(f"{h['filepath']}:{h['lineno']}:{h['line_text']}" for h in hits)
     except Exception as e:

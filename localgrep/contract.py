@@ -221,37 +221,43 @@ def extract_php_contract(content: str, full: bool = False) -> str:
     if parser:
         out = []
         ns = ""
-        type_header = ""
-        traits = []
-        body_items = []
+        blocks = []
+
+        def walk_declaration_list(decl_node, block):
+            for child in decl_node.children:
+                if child.type in ("use_declaration", "trait_use_clause"):
+                    t_text = child.text.decode("utf-8", errors="ignore").strip()
+                    block["traits"].append(f"    {t_text}")
+                elif child.type == "property_declaration":
+                    p_text = child.text.decode("utf-8", errors="ignore").strip()
+                    if "public" in p_text and not p_text.startswith("private") and not p_text.startswith("protected"):
+                        block["items"].append(f"    {p_text}")
+                    elif include_model_meta and ("protected" in p_text or any(k in p_text for k in ("$casts", "$fillable", "$guarded", "$hidden", "$table", "$with"))):
+                        block["items"].append(f"    {p_text}")
+                elif child.type == "method_declaration":
+                    m_text = child.text.decode("utf-8", errors="ignore").strip()
+                    sig = m_text.split("{")[0].rstrip(";").strip()
+                    if "public function" in sig or (not sig.startswith("private") and not sig.startswith("protected") and "function" in sig):
+                        block["items"].append(f"    {sig};")
+                    elif full and ("protected function" in sig or "protected static function" in sig):
+                        block["items"].append(f"    {sig};")
+                    elif is_model and re.search(r"protected\s+function\s+(?:casts|booted)\s*\(", sig):
+                        block["items"].append(f"    {sig};")
 
         def walk(node):
-            nonlocal ns, type_header
+            nonlocal ns
             if node.type == "namespace_definition":
                 for c in node.children:
                     if c.type == "namespace_name":
                         ns = f"namespace {c.text.decode('utf-8')};"
-            elif node.type in ("class_declaration", "interface_declaration", "trait_declaration"):
-                type_header = node.text.decode("utf-8", errors="ignore").split("{")[0].strip()
-            elif node.type in ("use_declaration", "trait_use_clause"):
-                if node.parent and node.parent.type == "declaration_list":
-                    t_text = node.text.decode("utf-8", errors="ignore").strip()
-                    traits.append(f"    {t_text}")
-            elif node.type == "property_declaration":
-                p_text = node.text.decode("utf-8", errors="ignore").strip()
-                if "public" in p_text and not p_text.startswith("private") and not p_text.startswith("protected"):
-                    body_items.append(f"    {p_text}")
-                elif include_model_meta and ("protected" in p_text or any(k in p_text for k in ("$casts", "$fillable", "$guarded", "$hidden", "$table", "$with"))):
-                    body_items.append(f"    {p_text}")
-            elif node.type == "method_declaration":
-                m_text = node.text.decode("utf-8", errors="ignore").strip()
-                sig = m_text.split("{")[0].strip()
-                if "public function" in sig or (not sig.startswith("private") and not sig.startswith("protected") and "function" in sig):
-                    body_items.append(f"    {sig};")
-                elif full and ("protected function" in sig or "protected static function" in sig):
-                    body_items.append(f"    {sig};")
-                elif is_model and re.search(r"protected\s+function\s+(?:casts|booted)\s*\(", sig):
-                    body_items.append(f"    {sig};")
+            elif node.type in ("class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"):
+                header = node.text.decode("utf-8", errors="ignore").split("{")[0].strip()
+                block = {"header": header, "traits": [], "items": []}
+                for c in node.children:
+                    if c.type == "declaration_list":
+                        walk_declaration_list(c, block)
+                blocks.append(block)
+                return
 
             for child in node.children:
                 walk(child)
@@ -260,43 +266,59 @@ def extract_php_contract(content: str, full: bool = False) -> str:
 
         if ns:
             out.append(ns)
-        if type_header:
-            out.append(f"{type_header} {{")
-            if include_model_meta and traits:
-                out.extend(traits)
-            out.extend(body_items)
+        for block in blocks:
+            out.append(f"{block['header']} {{")
+            if include_model_meta and block["traits"]:
+                out.extend(block["traits"])
+            out.extend(block["items"])
             out.append("}")
         return "\n".join(out) if out else "// No public class or interface definitions found."
 
     # Regex Fallback
     out = []
     ns = re.search(r"namespace\s+([^;]+);", content)
-    cls = re.search(r"((?:abstract\s+|final\s+)?(?:class|interface|trait)\s+\w+[^{]*)\{", content)
-    body = content[cls.end():] if cls else content
-    traits = re.findall(r"^\s*use\s+([A-Za-z0-9_,\s\\]+)\s*;", body, re.MULTILINE)
-    props = re.findall(r"^\s*public\s+(?:readonly\s+)?(?:[\w\\?|]+\s+)?\$\w+[^;]*;", body, re.MULTILINE)
-    methods = re.findall(r"^\s*public\s+(?:static\s+)?function\s+\w+\s*\([^)]*\)\s*(?::\s*[\w\\?|]+)?", body, re.MULTILINE)
-
     if ns:
         out.append(f"namespace {ns.group(1).strip()};")
-    if cls:
+
+    decl_matches = list(re.finditer(
+        r"^[ \t]*((?:abstract\s+|final\s+|readonly\s+)?(?:class|interface|trait|enum)\s+\w+[^{]*)\{",
+        content,
+        re.MULTILINE,
+    ))
+    if not decl_matches:
+        return "\n".join(out) if out else "// No public PHP contract found."
+
+    for idx, cls in enumerate(decl_matches):
+        body_start = cls.end()
+        body_end = decl_matches[idx + 1].start() if idx + 1 < len(decl_matches) else len(content)
+        body = content[body_start:body_end]
         out.append(f"{cls.group(1).strip()} {{")
-    if include_model_meta and traits:
-        for t in traits:
-            out.append(f"    use {t.strip()};")
-    for p in props:
-        out.append(f"    {p.strip()}")
-    if include_model_meta:
-        prot_props = re.findall(r"^\s*protected\s+(?:[\w\\?|]+\s+)?\$(?:casts|fillable|guarded|hidden|table|with)\b[^;]*;", content, re.MULTILINE)
-        for pp in prot_props:
-            out.append(f"    {pp.strip()}")
-    for m in methods:
-        out.append(f"    {m.strip()};")
-    if full:
-        prot_methods = re.findall(r"^\s*protected\s+(?:static\s+)?function\s+\w+\s*\([^)]*\)\s*(?::\s*[\w\\?|]+)?", content, re.MULTILINE)
-        for pm in prot_methods:
-            out.append(f"    {pm.strip()};")
-    if cls:
+        if include_model_meta:
+            traits = re.findall(r"^\s*use\s+([A-Za-z0-9_,\s\\]+)\s*;", body, re.MULTILINE)
+            for t in traits:
+                out.append(f"    use {t.strip()};")
+        props = re.findall(r"^\s*public\s+(?:readonly\s+)?(?:[\w\\?|]+\s+)?\$\w+[^;]*;", body, re.MULTILINE)
+        for p in props:
+            out.append(f"    {p.strip()}")
+        if include_model_meta:
+            prot_props = re.findall(r"^\s*protected\s+(?:[\w\\?|]+\s+)?\$(?:casts|fillable|guarded|hidden|table|with)\b[^;]*;", body, re.MULTILINE)
+            for pp in prot_props:
+                out.append(f"    {pp.strip()}")
+        methods = re.findall(
+            r"^\s*(?:abstract\s+|final\s+)?public\s+(?:static\s+)?function\s+\w+\s*\([^)]*\)\s*(?::\s*[\w\\?|]+)?\s*;?",
+            body,
+            re.MULTILINE,
+        )
+        for m in methods:
+            out.append(f"    {m.rstrip(';').strip()};")
+        if full:
+            prot_methods = re.findall(
+                r"^\s*(?:abstract\s+|final\s+)?protected\s+(?:static\s+)?function\s+\w+\s*\([^)]*\)\s*(?::\s*[\w\\?|]+)?\s*;?",
+                body,
+                re.MULTILINE,
+            )
+            for pm in prot_methods:
+                out.append(f"    {pm.rstrip(';').strip()};")
         out.append("}")
     return "\n".join(out) if out else "// No public PHP contract found."
 

@@ -392,9 +392,9 @@ def main():
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.9.3"}))
+            print(json.dumps({"version": "0.9.4"}))
         else:
-            print("LocalGrep v0.9.3")
+            print("LocalGrep v0.9.4")
         return
 
     if cmd == "stop":
@@ -1222,6 +1222,8 @@ def main():
                     print(f"{r.get('filepath')}:{r.get('lineno')} | {snip}")
         else:
             print_search_results(q_preview, results)
+        if results and resp.get("truncated"):
+            print(f"\n[Truncated at {len(results)} results. Use --top-k N or --all to see more.]")
     else:
         print(f"No code snippets matched keywords from: '{q_preview}'")
 

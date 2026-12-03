@@ -318,6 +318,16 @@ def search_literal_scoped(query, cwd, search_dirs, top_k=5, is_regex=False, file
             q, cwd, search_dirs, exclude_globs=globs,
             fixed_string=(not is_regex), max_results=top_k
         )
+        if not res and not is_regex and len(q.split()) >= 2:
+            tokens = [t for t in q.split() if t]
+            cand_res = py_search_text(
+                tokens[0], cwd, search_dirs, exclude_globs=globs,
+                fixed_string=True, max_results=max(200, top_k * 20)
+            )
+            res = [
+                r for r in cand_res
+                if all(t.lower() in r.get("snippet", "").lower() for t in tokens[1:])
+            ][:top_k]
         if files_only:
             seen = []
             for r in res:
@@ -334,6 +344,21 @@ def search_literal_scoped(query, cwd, search_dirs, top_k=5, is_regex=False, file
             cmd += ["-e", q] + search_dirs
             res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
             if not res.stdout:
+                if not is_regex and len(q.split()) >= 2:
+                    tokens = [t for t in q.split() if t]
+                    cmd2 = ["rg", "-H", "-i", "-n", "--no-heading"] + globs + ["-F", "-e", tokens[0]] + search_dirs
+                    res2 = subprocess.run(cmd2, cwd=cwd, capture_output=True, text=True, check=False)
+                    if res2.stdout:
+                        seen = []
+                        for l in res2.stdout.splitlines():
+                            m = re.match(r'^([^:]+):([0-9]+):(.*)$', l)
+                            if m and all(t.lower() in m.group(3).lower() for t in tokens[1:]):
+                                fp = m.group(1)
+                                if fp not in seen:
+                                    seen.append(fp)
+                                    if len(seen) >= top_k:
+                                        break
+                        return [{"score": 100.0, "filepath": fp, "lineno": "1", "snippet": fp} for fp in seen]
                 return []
             files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
             return [{"score": 100.0, "filepath": fp, "lineno": "1", "snippet": fp} for fp in files[:top_k]]
@@ -344,6 +369,24 @@ def search_literal_scoped(query, cwd, search_dirs, top_k=5, is_regex=False, file
         cmd += ["-e", q] + search_dirs
         res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
         if not res.stdout:
+            if not is_regex and len(q.split()) >= 2:
+                tokens = [t for t in q.split() if t]
+                cmd2 = ["rg", "-H", "-i", "-n", "--no-heading"] + globs + ["-F", "-e", tokens[0]] + search_dirs
+                res2 = subprocess.run(cmd2, cwd=cwd, capture_output=True, text=True, check=False)
+                if res2.stdout:
+                    matched = []
+                    for l in res2.stdout.splitlines():
+                        m = re.match(r'^([^:]+):([0-9]+):(.*)$', l)
+                        if m and all(t.lower() in m.group(3).lower() for t in tokens[1:]):
+                            matched.append({
+                                "score": 100.0,
+                                "filepath": m.group(1),
+                                "lineno": m.group(2),
+                                "snippet": m.group(3).strip()[:140],
+                            })
+                            if len(matched) >= top_k:
+                                break
+                    return matched
             return []
         blocks = res.stdout.strip().split("\n--\n")
         results = []
@@ -1244,10 +1287,12 @@ def handle_client(conn):
                 dirs_to_use = search_dirs if search_dirs else resolve_default_search_dirs(cwd)
                 globs_to_use = [] if explicit_paths else default_globs
                 res = search_literal_scoped(
-                    query, cwd, dirs_to_use, top_k=top_k,
+                    query, cwd, dirs_to_use, top_k=top_k + 1,
                     is_regex=is_regex, files_only=files_only, exclude_globs=globs_to_use
                 )
-                resp = {"status": "ok", "results": res}
+                truncated = len(res) > top_k
+                res = res[:top_k]
+                resp = {"status": "ok", "results": res, "truncated": truncated}
             else:
                 terms = extract_search_terms(query)
                 if not terms and query.strip() and not explicit_paths:
@@ -1257,12 +1302,14 @@ def handle_client(conn):
                         "results": []
                     }
                 else:
-                    res = get_candidates(query, cwd, top_k=top_k, search_dirs=search_dirs, explicit_paths=explicit_paths)
+                    res = get_candidates(query, cwd, top_k=top_k + 1, search_dirs=search_dirs, explicit_paths=explicit_paths)
                     if not res and query.strip():
                         dirs_to_use = search_dirs if search_dirs else resolve_default_search_dirs(cwd)
                         globs_to_use = [] if explicit_paths else default_globs
-                        res = search_literal_scoped(query, cwd, dirs_to_use, top_k=top_k, exclude_globs=globs_to_use)
-                    resp = {"status": "ok", "results": res}
+                        res = search_literal_scoped(query, cwd, dirs_to_use, top_k=top_k + 1, exclude_globs=globs_to_use)
+                    truncated = len(res) > top_k
+                    res = res[:top_k]
+                    resp = {"status": "ok", "results": res, "truncated": truncated}
 
         conn.sendall(json.dumps(resp).encode('utf-8'))
     except Exception as e:
