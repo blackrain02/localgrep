@@ -13,15 +13,16 @@ def resolve_vue_file(target: str, cwd: str) -> str:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"*{clean}*.vue"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        for f in files:
-            if os.path.basename(f) == f"{clean}.vue":
-                return os.path.join(cwd, f)
-        if files:
-            return os.path.join(cwd, files[0])
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"*{clean}*.vue"])
+    for f in files:
+        if os.path.basename(f) == f"{clean}.vue":
+            return os.path.join(cwd, f)
+    if files:
+        return os.path.join(cwd, files[0])
     return ""
 
 def extract_script_content(content: str) -> str:

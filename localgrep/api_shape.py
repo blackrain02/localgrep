@@ -10,15 +10,16 @@ def resolve_controller_file(controller_name: str, cwd: str) -> str:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"*{clean}.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        for f in files:
-            if os.path.basename(f) == f"{clean}.php":
-                return os.path.join(cwd, f)
-        if files:
-            return os.path.join(cwd, files[0])
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"*{clean}.php"])
+    for f in files:
+        if os.path.basename(f) == f"{clean}.php":
+            return os.path.join(cwd, f)
+    if files:
+        return os.path.join(cwd, files[0])
     return ""
 
 def resolve_request_file(request_class: str, cwd: str) -> str:
@@ -28,15 +29,16 @@ def resolve_request_file(request_class: str, cwd: str) -> str:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"*{clean}.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        for f in files:
-            if os.path.basename(f) == f"{clean}.php":
-                return os.path.join(cwd, f)
-        if files:
-            return os.path.join(cwd, files[0])
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"*{clean}.php"])
+    for f in files:
+        if os.path.basename(f) == f"{clean}.php":
+            return os.path.join(cwd, f)
+    if files:
+        return os.path.join(cwd, files[0])
     return ""
 
 def resolve_resource_file(resource_class: str, cwd: str) -> str:
@@ -46,15 +48,16 @@ def resolve_resource_file(resource_class: str, cwd: str) -> str:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"*{clean}.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        for f in files:
-            if os.path.basename(f) == f"{clean}.php":
-                return os.path.join(cwd, f)
-        if files:
-            return os.path.join(cwd, files[0])
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"*{clean}.php"])
+    for f in files:
+        if os.path.basename(f) == f"{clean}.php":
+            return os.path.join(cwd, f)
+    if files:
+        return os.path.join(cwd, files[0])
     return ""
 
 def parse_rules_array(content: str) -> List[Dict[str, Any]]:

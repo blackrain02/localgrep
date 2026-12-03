@@ -43,18 +43,18 @@ def find_callers(
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = [
-        "rg", "-n", "--no-heading",
-        "-g", "!**/*.md",
-        "-g", "!**/node_modules/**",
-        "-g", "!**/storage/**",
-        "-g", "!**/vendor/laravel/**",
-        "-F", clean_sym
-    ] + search_dirs
+    try:
+        from localgrep.scanner import search_lines
+    except ImportError:
+        from scanner import search_lines
 
     try:
-        res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-        raw_output = res.stdout.strip()
+        hits = search_lines(
+            clean_sym, cwd, search_dirs,
+            exclude_globs=["**/*.md", "**/node_modules/**", "**/storage/**", "**/vendor/laravel/**"],
+            fixed_string=True, max_results=500
+        )
+        raw_output = "\n".join(f"{h['filepath']}:{h['lineno']}:{h['line_text']}" for h in hits)
     except Exception as e:
         return {"status": "error", "message": str(e)}
 

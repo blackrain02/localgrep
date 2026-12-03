@@ -68,21 +68,21 @@ def find_module_importers(file_path: str, cwd: str) -> List[Dict[str, Any]]:
     if not search_dirs:
         search_dirs = ["."]
     try:
-        cmd = ["rg", "-n", "-e", import_regex] + search_dirs
-        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
-        if p.returncode == 0 and p.stdout:
-            for line in p.stdout.strip().split("\n"):
-                m = re.match(r"^([^:]+):(\d+):(.*)$", line.strip())
-                if m:
-                    f_rel = os.path.relpath(os.path.join(cwd, m.group(1)), cwd)
-                    ln = int(m.group(2))
-                    code = m.group(3).strip()
-                    importers.append({
-                        "file": f_rel,
-                        "line": ln,
-                        "code": code,
-                        "context": f"import from {base_no_ext}"
-                    })
+        from localgrep.scanner import search_lines
+    except ImportError:
+        from scanner import search_lines
+    try:
+        hits = search_lines(import_regex, cwd, search_dirs, max_results=200)
+        for h in hits:
+            f_rel = os.path.relpath(os.path.join(cwd, h["filepath"]), cwd)
+            ln = int(h["lineno"])
+            code = h["line_text"].strip()
+            importers.append({
+                "file": f_rel,
+                "line": ln,
+                "code": code,
+                "context": f"import from {base_no_ext}"
+            })
     except Exception:
         pass
     return importers
@@ -148,20 +148,20 @@ def find_affected_tests(target_file: Optional[str], symbol: str, cwd: str) -> Li
 
     test_dirs = [d for d in ["tests", "vendor/bina"] if os.path.isdir(os.path.join(cwd, d))]
     if test_dirs and len(symbol) >= 3:
-        cmd = [
-            "rg", "-l",
-            "-g", "*Test.php",
-            "-g", "*.spec.ts",
-            "-g", "*.test.ts",
-            "-F", symbol
-        ] + test_dirs
         try:
-            p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
-            if p.returncode == 0:
-                for line in p.stdout.strip().split("\n"):
-                    line = line.strip()
-                    if line:
-                        tests.add(os.path.relpath(os.path.join(cwd, line), cwd) if not line.startswith("tests") else line)
+            from localgrep.scanner import search_lines
+        except ImportError:
+            from scanner import search_lines
+        try:
+            hits = search_lines(
+                symbol, cwd, test_dirs,
+                include_globs=["*Test.php", "*.spec.ts", "*.test.ts"],
+                fixed_string=True, files_only=True, max_results=50
+            )
+            for h in hits:
+                line = h["filepath"].strip()
+                if line:
+                    tests.add(os.path.relpath(os.path.join(cwd, line), cwd) if not line.startswith("tests") else line)
         except Exception:
             pass
 
@@ -211,21 +211,17 @@ def check_target_exists(target: str, symbol: str, target_file: Optional[str], cw
     if not search_dirs:
         search_dirs = ["."]
     try:
-        p = subprocess.run(
-            ["rg", "-m", "1", "-e", decl_regex] + search_dirs,
-            cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-        )
-        if p.returncode == 0:
+        from localgrep.scanner import search_lines
+    except ImportError:
+        from scanner import search_lines
+    try:
+        if search_lines(decl_regex, cwd, search_dirs, max_per_file=1, max_results=1):
             return True
     except Exception:
         pass
 
     try:
-        p = subprocess.run(
-            ["rg", "-m", "1", "-w", symbol] + search_dirs,
-            cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-        )
-        if p.returncode == 0:
+        if search_lines(symbol, cwd, search_dirs, word_boundary=True, fixed_string=True, max_per_file=1, max_results=1):
             return True
     except Exception:
         pass

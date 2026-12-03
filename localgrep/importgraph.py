@@ -80,26 +80,21 @@ def analyze_import_graph(target_file: str, cwd: str = ".") -> Dict[str, Any]:
         rel_path
     ]
 
-    # Fast search via ripgrep if available
-    import subprocess
+    try:
+        from localgrep.scanner import search_lines
+    except ImportError:
+        from scanner import search_lines
     query_pattern = f"\\b{re.escape(target_stem)}\\b"
     try:
-        rg_cmd = [
-            "rg", "--files-with-matches",
-            "--glob", "!*.min.js",
-            "--glob", "!dist/**",
-            "--glob", "!public/**",
-            "--glob", "!storage/**",
-            "--glob", "!node_modules/**",
-            "--glob", "!resources/js/ziggy*.js",
-            query_pattern, cwd
-        ]
-        res = subprocess.run(rg_cmd, capture_output=True, text=True, timeout=3)
-        if res.returncode == 0:
-            for line in res.stdout.strip().splitlines():
-                c_rel = os.path.relpath(line.strip(), cwd).replace("\\", "/")
-                if c_rel != rel_path:
-                    consumers.append(c_rel)
+        hits = search_lines(
+            query_pattern, cwd, ["."],
+            exclude_globs=["*.min.js", "dist/**", "public/**", "storage/**", "node_modules/**", "resources/js/ziggy*.js"],
+            files_only=True, max_results=500
+        )
+        for h in hits:
+            c_rel = os.path.relpath(os.path.join(cwd, h["filepath"]), cwd).replace("\\", "/")
+            if c_rel != rel_path:
+                consumers.append(c_rel)
     except Exception:
         pass
 

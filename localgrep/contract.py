@@ -21,21 +21,12 @@ def resolve_target_file(target: str, cwd: str) -> str:
         if not search_dirs:
             search_dirs = ["."]
 
-        globs = [
-            "--glob", "!node_modules/**",
-            "--glob", "!.git/**",
-            "--glob", "!storage/**",
-            "--glob", "!dist/**"
-        ]
-        res = subprocess.run(
-            ["rg", "--files"] + globs + search_dirs,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False
-        )
-        if res.stdout:
-            lines = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
+        try:
+            from localgrep.scanner import find_files
+        except ImportError:
+            from scanner import find_files
+        lines = find_files(cwd, search_dirs, exclude_globs=["node_modules/**", ".git/**", "storage/**", "dist/**"])
+        if lines:
             candidates = []
             for f in lines:
                 f_base = os.path.splitext(os.path.basename(f))[0].lower()

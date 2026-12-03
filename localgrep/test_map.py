@@ -85,21 +85,28 @@ def find_referencing_test_files(symbols: List[str], test_dirs: List[str], cwd: s
     if not valid_dirs or not symbols:
         return refs
 
+    try:
+        from localgrep.scanner import search_lines
+    except ImportError:
+        from scanner import search_lines
+
     for sym in symbols:
         if len(sym) < 3 or sym.lower() in {"class", "function", "test", "enum", "trait", "interface", "null", "true", "false", "this", "of"}:
             continue
         try:
-            cmd = ["rg", "-l", "-w", sym, "-g", "*Test.php", "-g", "*.test.ts", "-g", "*.spec.ts", "--max-count", "1"] + valid_dirs
-            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-            if proc.stdout:
-                for line in proc.stdout.strip().split("\n"):
-                    rel = line.strip()
-                    if rel:
-                        rel_norm = os.path.relpath(os.path.join(cwd, rel), cwd)
-                        if rel_norm not in refs:
-                            refs[rel_norm] = []
-                        if sym not in refs[rel_norm]:
-                            refs[rel_norm].append(sym)
+            hits = search_lines(
+                sym, cwd, valid_dirs,
+                include_globs=["*Test.php", "*.test.ts", "*.spec.ts"],
+                word_boundary=True, files_only=True, max_results=100
+            )
+            for h in hits:
+                rel = h["filepath"].strip()
+                if rel:
+                    rel_norm = os.path.relpath(os.path.join(cwd, rel), cwd)
+                    if rel_norm not in refs:
+                        refs[rel_norm] = []
+                    if sym not in refs[rel_norm]:
+                        refs[rel_norm].append(sym)
         except Exception:
             pass
     return refs

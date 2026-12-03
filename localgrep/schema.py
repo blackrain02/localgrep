@@ -23,15 +23,16 @@ def resolve_model_file(model_target: str, cwd: str) -> str:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"{clean_name}.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        for f in files:
-            if "/Models/" in f or f.startswith("app/Models"):
-                return f
-        if files:
-            return files[0]
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"{clean_name}.php"])
+    for f in files:
+        if "/Models/" in f or f.startswith("app/Models"):
+            return f
+    if files:
+        return files[0]
     return ""
 
 def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
@@ -40,12 +41,14 @@ def parse_migration_columns(table_name: str, cwd: str) -> List[Dict[str, Any]]:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"*create_{table_name}_table.php", "-g", f"*{table_name}*.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if not res.stdout:
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    found = find_files(cwd, search_dirs, include_globs=[f"*create_{table_name}_table.php", f"*{table_name}*.php"])
+    migration_files = [f for f in found if "/migrations/" in f]
+    if not migration_files:
         return []
-
-    migration_files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip() and "/migrations/" in f]
     columns = []
     seen = set()
 

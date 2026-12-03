@@ -72,12 +72,12 @@ def localgrep_search(
     return "\n".join(lines)
 
 @app.tool()
-def localgrep_prune(file_path: str, query: str, top_k: int = 2) -> str:
+def localgrep_prune(file_path: str, query: str, path: str = ".", top_k: int = 2) -> str:
     """
     Context Pruner: Extract the exact 20-30 line function, class, or code block from a large file
     matching your query. Slashes token consumption by 90% instead of reading the whole file.
     """
-    cwd = os.getcwd()
+    cwd = os.path.abspath(path)
     payload = {"action": "prune", "file": file_path, "query": query, "cwd": cwd, "top_k": top_k}
     resp = send_request(payload)
     if not resp or resp.get("status") != "ok":
@@ -85,24 +85,18 @@ def localgrep_prune(file_path: str, query: str, top_k: int = 2) -> str:
 
     results = resp.get("results", [])
     if not results:
-        return f"No relevant blocks found in {file_path} for: '{query}'"
+        return f"NO_MATCH in {file_path}: '{query}'"
 
-    out = [f"=== Top Pruned Blocks in {file_path} for: '{query}' ==="]
+    out = []
     for item in results:
-        score = item["score"]
-        start = item["start"]
-        end = item["end"]
-        snippet = item["snippet"]
-        out.append(f"\n[Score: {score:+.2f}] Lines {start}-{end}\n{'-'*50}\n{snippet}\n{'-'*50}")
-    return "\n".join(out)
+        out.append(f"[{file_path}:{item['start']}-{item['end']}]\n{item['snippet']}")
+    return "\n\n".join(out)
 
 @app.tool()
 def localgrep_slice(file_path: str, symbol: str, path: str = ".") -> str:
     """
-    Skeletonized File Context: Generates a compressed skeleton of a file around a target method.
-    Preserves imports, class properties, and reactive state while collapsing all non-target methods
-    into 1-line signature stubs. Expands the target method in full with exact 1-indexed line numbers.
-    Achieves 85% to 92% token reduction for large file editing tasks.
+    Skeletonized File Context: Generates a compressed skeleton of a file around a target method,
+    Vue SFC section (<template>/<script>/<style>), or literal expression.
     """
     cwd = os.path.abspath(path)
     payload = {"action": "slice", "file": file_path, "symbol": symbol, "cwd": cwd}
@@ -111,11 +105,8 @@ def localgrep_slice(file_path: str, symbol: str, path: str = ".") -> str:
         return f"Error slicing {file_path}: {resp.get('message') if resp else 'Daemon error'}"
 
     return (
-        f"=== Skeletonized Slice: {resp.get('filepath')} [{resp.get('symbol')}] (Saved {resp.get('saving_pct')}) ===\n"
-        f"{'-'*65}\n"
-        f"{resp.get('skeleton', '')}\n"
-        f"{'-'*65}\n"
-        f"Original: {resp.get('original_lines')} lines | Sliced: {resp.get('sliced_lines')} lines | Token reduction: {resp.get('saving_pct')}"
+        f"[{resp.get('filepath')} :: {resp.get('symbol')} | saved {resp.get('saving_pct')}]\n"
+        f"{resp.get('skeleton', '')}"
     )
 
 @app.tool()
@@ -131,23 +122,18 @@ def localgrep_lint_fast(file_path: str, path: str = ".") -> str:
         return f"Error running lint-fast on {file_path}: {resp.get('message') if resp else 'Daemon error'}"
 
     if resp.get("status") == "clean":
-        return f"[OK] {resp.get('filepath')} is clean ({resp.get('elapsed_ms')}). Zero syntax issues."
+        return f"CLEAN: {resp.get('filepath')} ({resp.get('elapsed_ms')})"
 
-    out = [f"=== Lint Issues: {resp.get('filepath')} [{resp.get('status').upper()}] ({resp.get('elapsed_ms')}) ==="]
-    out.append("-" * 60)
+    out = [f"LINT_{resp.get('status', 'fail').upper()}: {resp.get('filepath')} ({resp.get('elapsed_ms')})"]
     for iss in resp.get("issues", []):
-        sev = iss.get("severity", "error").upper()
-        line = iss.get("line", 1)
-        msg = iss.get("message", "")
-        out.append(f"[{sev}] Line {line}: {msg}")
-    out.append("-" * 60)
+        out.append(f"[{iss.get('severity', 'error').upper()}] L{iss.get('line', 1)}: {iss.get('message', '')}")
     return "\n".join(out)
 
 @app.tool()
 def localgrep_test_map(file_path: str, path: str = ".") -> str:
     """
     Targeted Test Selector: Maps any source file to its corresponding Pest or PHPUnit test files
-    across the root application or vendor/bina modules. Enables fast, targeted test verification.
+    across the root application or vendor/bina modules.
     """
     cwd = os.path.abspath(path)
     payload = {"action": "test_map", "file": file_path, "cwd": cwd}
@@ -157,13 +143,9 @@ def localgrep_test_map(file_path: str, path: str = ".") -> str:
 
     matched = resp.get("matched_tests", [])
     if not matched:
-        return f"No direct test cases found mapping to: {file_path}"
+        return f"NO_TESTS: {file_path}"
 
-    out = [f"=== Mapped Tests for: {resp.get('filepath')} ==="]
-    for idx, t in enumerate(matched, start=1):
-        reasons = ", ".join(t.get("reasons", []))
-        out.append(f"{idx}. {t['test_file']} (score: {t['score']}) [{reasons}]")
-    return "\n".join(out)
+    return "\n".join(f"{t['test_file']} ({', '.join(t.get('reasons', []))})" for t in matched)
 
 @app.tool()
 def localgrep_sample(target: str, path: str = ".") -> str:
@@ -386,21 +368,15 @@ def localgrep_route(query: str, path: str = ".", top_k: int = 5) -> str:
 
     results = resp.get("results", [])
     if not results:
-        return f"No routes matched: '{query}'"
+        return f"NO_ROUTES: '{query}'"
 
-    out = [f"=== Route Matches for: '{query}' ==="]
+    out = []
     for r in results:
-        name_str = f" (name: {r['name']})" if r.get("name") else ""
-        lines = [
-            f"\n[{r['method']}] {r['uri']}{name_str}",
-            f"  Route Def:   {r['route_file']}:{r['route_line']}"
-        ]
-        if r.get("controller"):
-            action_str = f"@{r['action']}" if r.get("action") else ""
-            lines.append(f"  Controller:  {r['controller']}{action_str}")
-        if r.get("target_file"):
-            lines.append(f"  Target File: {r['target_file']}:{r.get('target_line', 1)}")
-        out.append("\n".join(lines))
+        name_str = f" ({r['name']})" if r.get("name") else ""
+        ctrl = f"{r['controller']}@{r['action']}" if r.get("controller") and r.get("action") else (r.get("controller") or "")
+        target = f"{r['target_file']}:{r.get('target_line', 1)}" if r.get("target_file") else f"{r['route_file']}:{r['route_line']}"
+        page = f" -> {r['inertia_file']}" if r.get("inertia_file") else ""
+        out.append(f"[{r['method']}] {r['uri']}{name_str} | {ctrl} | {target}{page}")
     return "\n".join(out)
 
 @app.tool()

@@ -19,13 +19,12 @@ def inspect_listener_details(listener_cls: str, cwd: str) -> Dict[str, Any]:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", f"{clean_name}.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    target_file = ""
-    if res.stdout:
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-        if files:
-            target_file = files[0]
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    files = find_files(cwd, search_dirs, include_globs=[f"{clean_name}.php"])
+    target_file = files[0] if files else ""
 
     queued = False
     queue_name = "sync"
@@ -61,9 +60,14 @@ def get_event_map(query: str, cwd: str) -> Dict[str, Any]:
     if not search_dirs:
         search_dirs = ["."]
 
-    cmd = ["rg", "--files", "-g", "*EventServiceProvider.php"] + search_dirs
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    provider_files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip() and "vendor/laravel/framework" not in f]
+    try:
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    provider_files = [
+        f for f in find_files(cwd, search_dirs, include_globs=["*EventServiceProvider.php"])
+        if "vendor/laravel/framework" not in f
+    ]
 
     events_map: Dict[str, List[Dict[str, Any]]] = {}
 

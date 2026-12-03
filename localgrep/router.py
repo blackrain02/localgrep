@@ -10,18 +10,10 @@ def discover_route_files(cwd: str) -> List[str]:
         search_dirs = ["."]
 
     try:
-        res = subprocess.run(
-            ["rg", "--files", "-g", "**/routes/*.php", "-g", "routes/*.php", "-g", "**/Routes/*.php"] + search_dirs,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False
-        )
-        if res.stdout:
-            return [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
-    except Exception:
-        pass
-    return []
+        from localgrep.scanner import find_files
+    except ImportError:
+        from scanner import find_files
+    return find_files(cwd, search_dirs, include_globs=["**/routes/*.php", "routes/*.php", "**/Routes/*.php"])
 
 def parse_use_statements(content: str) -> Dict[str, str]:
     """Extract use statements into alias -> full namespace mapping."""
@@ -64,17 +56,11 @@ def resolve_controller_action(
         if not search_dirs:
             search_dirs = ["."]
 
-        res = subprocess.run(
-            ["rg", "--files", "-g", f"{clean_cls}.php"] + search_dirs,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False
-        )
-        if not res.stdout:
-            return {}
-
-        files = [f.strip() for f in res.stdout.strip().split("\n") if f.strip()]
+        try:
+            from localgrep.scanner import find_files
+        except ImportError:
+            from scanner import find_files
+        files = find_files(cwd, search_dirs, include_globs=[f"{clean_cls}.php"])
         if not files:
             return {}
 

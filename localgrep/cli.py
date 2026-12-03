@@ -392,9 +392,9 @@ def main():
     # Explicit subcommands first
     if cmd in ("--version", "-v", "version"):
         if is_json:
-            print(json.dumps({"version": "0.9.0"}))
+            print(json.dumps({"version": "0.9.1"}))
         else:
-            print("LocalGrep v0.9.0")
+            print("LocalGrep v0.9.1")
         return
 
     if cmd == "stop":

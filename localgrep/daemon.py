@@ -432,9 +432,19 @@ def get_candidates(query, cwd, top_k=3, max_candidates=50, search_dirs=None, is_
 
     # Path search
     try:
-        res_files = subprocess.run(["rg", "--files"] + globs + search_dirs, cwd=cwd, capture_output=True, text=True, check=False)
-        if res_files.stdout:
-            file_lines = [f.strip() for f in res_files.stdout.strip().split("\n") if f.strip()]
+        from localgrep.scanner import has_rg, py_find_files, py_search_text
+    except ImportError:
+        from scanner import has_rg, py_find_files, py_search_text
+
+    exclude_only = [globs[i] for i in range(1, len(globs), 2)]
+    try:
+        if has_rg():
+            res_files = subprocess.run(["rg", "--files"] + globs + search_dirs, cwd=cwd, capture_output=True, text=True, check=False)
+            file_lines = [f.strip() for f in res_files.stdout.strip().split("\n") if f.strip()] if res_files.stdout else []
+        else:
+            file_lines = py_find_files(cwd, search_dirs, exclude_globs=exclude_only)
+
+        if file_lines:
             scored_files = []
             for f in file_lines:
                 ps = compute_file_path_score(f, terms, query, is_symbol_intent=is_symbol_intent, is_test_search=is_test_search)
@@ -475,36 +485,41 @@ def get_candidates(query, cwd, top_k=3, max_candidates=50, search_dirs=None, is_
             else:
                 regex_pattern = "|".join(expanded[:8])
 
-        cmd = ["rg", "-H", "-i", "-n", "-C", "3", "--max-count", "100"] + globs + ["-e", regex_pattern] + search_dirs
-        res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-        blocks = res.stdout.strip().split("\n--\n") if res.stdout else []
+        parsed_entries = []
+        if has_rg():
+            cmd = ["rg", "-H", "-i", "-n", "-C", "3", "--max-count", "100"] + globs + ["-e", regex_pattern] + search_dirs
+            res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+            blocks = res.stdout.strip().split("\n--\n") if res.stdout else []
+            for block in blocks:
+                lines = block.strip().split("\n")
+                if not lines:
+                    continue
+                filepath = ""
+                matching_lineno = None
+                clean_lines = []
+                for l in lines:
+                    m = re.match(r'^([^:\-]+)[:\-]([0-9]+)[:\-](.*)$', l)
+                    if m:
+                        f, ln, code = m.group(1), m.group(2), m.group(3)
+                        if not filepath:
+                            filepath = f
+                        if ':' in l and matching_lineno is None:
+                            matching_lineno = ln
+                        clean_lines.append(code)
+                    else:
+                        clean_lines.append(l)
+                if filepath:
+                    parsed_entries.append((filepath, matching_lineno or "1", "\n".join(clean_lines[:10])))
+        else:
+            py_hits = py_search_text(
+                regex_pattern, cwd, search_dirs, exclude_globs=exclude_only,
+                fixed_string=False, case_insensitive=True, context_lines=3, max_results=200
+            )
+            for h in py_hits:
+                parsed_entries.append((h["filepath"], h["lineno"], "\n".join(h.get("context", [])[:10])))
 
         scored_blocks = []
-        for block in blocks:
-            lines = block.strip().split("\n")
-            if not lines:
-                continue
-
-            filepath = ""
-            matching_lineno = None
-            clean_lines = []
-            for l in lines:
-                m = re.match(r'^([^:\-]+)[:\-]([0-9]+)[:\-](.*)$', l)
-                if m:
-                    f, ln, code = m.group(1), m.group(2), m.group(3)
-                    if not filepath:
-                        filepath = f
-                    if ':' in l and matching_lineno is None:
-                        matching_lineno = ln
-                    clean_lines.append(code)
-                else:
-                    clean_lines.append(l)
-
-            if not filepath:
-                continue
-
-            lineno = matching_lineno or "1"
-            snippet = "\n".join(clean_lines[:10])
+        for filepath, lineno, snippet in parsed_entries:
             text_lower = (filepath + " " + snippet).lower()
 
             matched_terms = [t for t in terms if t in text_lower]
